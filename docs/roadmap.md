@@ -305,12 +305,50 @@ calls that cannot be resolved. The report now scores every large gap for
 code-likeness, labelled as the heuristic it is, so the list is ranked by
 where it is worth looking.
 
+## M8 — mining the gaps ✅ (2026-08-07)
+
+Following calls can only find functions that something calls *directly*.
+Anything reached through a stack local or a computed address stays invisible
+however long the graph is closed — and SR2's unclaimed regions sampled as
+88–100% instruction-like, so they were plainly not padding.
+
+So: stop following, start looking. Scan unclaimed bytes for the standard
+function prologue a 16-bit C compiler emits, validate every hit the same way
+a resolved pointer is validated, and re-close the graph from what survives.
+
+| | baseline | + dispatch resolution | + gap mining |
+|---|---|---|---|
+| Functions | 441 | 455 | **802** |
+| Globals | 896 | 910 | **1,171** |
+| Image claimed | 51% | 51% | **75%** |
+| Unclaimed bytes | 77,809 | 76,984 | **9,788** |
+
+Mining found **322 functions nothing calls directly** and cut the unclaimed
+region by 87%. Resolving all three video drivers (each on its own machine,
+since installing one overwrites the table the last wrote) lifted resolved
+pointer slots to 261 and entry points to 41.
+
+The dispositions that matter for planning also grew: the `simulation` bucket
+— the work list binoracle is actually for — went from 160 functions to
+**309**.
+
+What is still unresolvable is genuinely so: 8 calls through a stack local,
+63 slots no driver ever fills, 1 table with no code entries.
+
 ## Beyond (unscheduled, in likely order)
 
+The capability gaps below are enumerated with their closure criteria in
+[gaps.md](gaps.md), alongside the *unverified assumptions* — the things the
+tool behaves as though it knows and nobody has checked. Those do not appear
+in this list because they aren't features; U1 (emulator float fidelity) gates
+the first two items and is a half-day spike, not a milestone.
+
 * **Watcom register-calling ABI** — the realistic next customer for DOS
-  targets.
+  targets. Blocked on gaps G3 and U3.
 * **x86-32 + ELF/PE loaders** — the `decomp/` CS binaries are the obvious
-  candidate…
+  candidate; a DOS/4GW LE title (Carmageddon) was parsed as a second and
+  supplied the concrete numbers in G1/G2. Blocked on G1, G2, and — for any
+  float target — G4/U1/U4/U5…
 * **Reference-build backend** — …and they'd arrive together with it: an
   oracle that is a compiled known-good library (ReGameDLL shape), no
   emulator involved. This is the test of the Backend seam.

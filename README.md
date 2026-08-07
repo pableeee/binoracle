@@ -51,6 +51,7 @@ reverse-engineering / native port):
 | State read/write tracing (`probe`) | ✅ working |
 | Whole-binary atlas (`map`) | ✅ working |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
+| Floating-point targets | not supported, and the emulator's FP fidelity is unverified ([gaps](docs/gaps.md)) |
 
 ## Install
 
@@ -218,8 +219,8 @@ what you went looking for, and nothing tells you what you've missed.
 
 ```
 $ binoracle map
-docs/sr2-data-map.md: 443 functions (+166 newly discovered), 896 globals in
-713 runs (34 named, 679 provisional), 51% of the image claimed
+docs/sr2-data-map.md: 802 functions (+525 newly discovered), 1171 globals in
+924 runs (34 named, 890 provisional), 75% of the image claimed
 ```
 
 It seeds from your existing notes (any file mentioning `FUN_<seg>_<off>`),
@@ -236,6 +237,12 @@ Two design points worth knowing:
   function count — that's the problem. The file size is a fact, so the atlas
   reports what fraction of the image sits inside a known function, and lists
   the gaps.
+- **Two discovery mechanisms, because one is not enough.** Following calls
+  finds only what something calls directly. Dispatch tables are resolved by
+  *running* the initialiser that fills them (they are empty in the file) and
+  reading emulated memory; then unclaimed regions are mined for function
+  prologues. On SR2 that took coverage from 51% to 75% and found 322
+  functions nothing calls.
 
 Unnamed globals get provisional names derived only from *who touches them*
 (`p_move_other_car_shared3_r1`), never from what the code appears to mean.
@@ -249,7 +256,8 @@ Curated names live in your repo and are read back in.
 | [docs/config-reference.md](docs/config-reference.md) | Every `oracle.toml` key |
 | [docs/generators.md](docs/generators.md) | The generator contract, with the SR2 powertrain as the worked example |
 | [docs/shim-protocol.md](docs/shim-protocol.md) | The live-diff protocol a port implements (M3, spec ahead of code) |
-| [docs/roadmap.md](docs/roadmap.md) | Milestones M1–M4 with exit criteria |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones with exit criteria |
+| [docs/gaps.md](docs/gaps.md) | What the tool can't do, and what it assumes without having checked |
 
 ## What binoracle is not
 

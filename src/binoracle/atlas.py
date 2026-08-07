@@ -160,6 +160,7 @@ class Atlas:
     resolution: Resolution = field(default_factory=Resolution)
     rounds: int = 1
     init_report: list[str] = field(default_factory=list)
+    mined: int = 0
     gap_scores: dict[tuple[int, int], float] = field(default_factory=dict)
 
     @property
@@ -402,10 +403,14 @@ def collect_sites(target, functions: dict[FnKey, Function]) -> list[IndirectSite
 
 
 def resolve(target, functions: dict[FnKey, Function], dgroup_lin: int,
-            code_segs: set[int], memory: Memory | None = None) -> Resolution:
+            code_segs: set[int],
+            memories: list[Memory] | None = None) -> Resolution:
     """Turn indirect call sites into function addresses where the binary says
     what they point at."""
-    memory = memory or Memory(target)
+    # One view per initialiser. A dispatch table holds whichever driver was
+    # installed last, so reading a single post-init memory would find one
+    # driver's functions and miss its siblings entirely.
+    memories = memories or [Memory(target)]
     out = Resolution()
     sites = collect_sites(target, functions)
     seen_tables: set[tuple[int, int]] = set()
@@ -417,18 +422,21 @@ def resolve(target, functions: dict[FnKey, Function], dgroup_lin: int,
             continue
 
         if site.shape == "slot":
-            ptr = _read_ptr(memory, dgroup_lin, base_lin, site.disp,
-                            site.entry_size, site.from_cs)
-            if ptr is None:
-                out.unresolvable["slot (unreadable)"] += 1
-                continue
-            seg, off = ptr
-            seg = site.fn[0] if seg is None else seg
-            if plausible_code(target, seg, off, code_segs):
-                out.resolved.add((seg, off))
+            hits = 0
+            for memory in memories:
+                ptr = _read_ptr(memory, dgroup_lin, base_lin, site.disp,
+                                site.entry_size, site.from_cs)
+                if ptr is None:
+                    continue
+                seg, off = ptr
+                seg = site.fn[0] if seg is None else seg
+                if plausible_code(target, seg, off, code_segs):
+                    out.resolved.add((seg, off))
+                    hits += 1
+            if hits:
                 out.slots += 1
             else:
-                out.unresolvable["slot (not code)"] += 1
+                out.unresolvable["slot (never holds code)"] += 1
             continue
 
         # A table: walk consecutive entries from the base until the values
@@ -438,27 +446,78 @@ def resolve(target, functions: dict[FnKey, Function], dgroup_lin: int,
         if key in seen_tables:
             continue
         seen_tables.add(key)
-        found, misses, index = 0, 0, 0
-        while index < _MAX_TABLE_ENTRIES and misses < _MISSES_END_TABLE:
-            ptr = _read_ptr(memory, dgroup_lin, base_lin,
-                            site.disp + index * site.entry_size,
-                            site.entry_size, site.from_cs)
-            if ptr is None:
-                break
-            seg, off = ptr
-            seg = site.fn[0] if seg is None else seg
-            if plausible_code(target, seg, off, code_segs):
-                out.resolved.add((seg, off))
-                found += 1
-                misses = 0
-            else:
-                misses += 1
-            index += 1
+        found = 0
+        for memory in memories:
+            misses, index = 0, 0
+            while index < _MAX_TABLE_ENTRIES and misses < _MISSES_END_TABLE:
+                ptr = _read_ptr(memory, dgroup_lin, base_lin,
+                                site.disp + index * site.entry_size,
+                                site.entry_size, site.from_cs)
+                if ptr is None:
+                    break
+                seg, off = ptr
+                seg = site.fn[0] if seg is None else seg
+                if plausible_code(target, seg, off, code_segs):
+                    out.resolved.add((seg, off))
+                    found += 1
+                    misses = 0
+                else:
+                    misses += 1
+                index += 1
         if found:
             out.tables.append((site.disp, site.entry_size, found))
         else:
             out.unresolvable["table (no code entries)"] += 1
     return out
+
+
+# How a 16-bit C compiler of this era opens a function that keeps locals or
+# takes arguments: save the caller's frame pointer, then point it at the
+# current stack top. Two encodings of the same two instructions.
+_PROLOGUES = (b"\x55\x8b\xec", b"\x55\x89\xe5")
+
+
+def mine_gaps(target, gaps: list[tuple[int, int]],
+              functions: dict[FnKey, Function],
+              code_segs: set[int]) -> set[FnKey]:
+    """Look for function entry points inside unclaimed regions.
+
+    Following calls can only ever find functions something calls *directly*.
+    Whatever is reached through a stack local or a computed address stays
+    invisible however long the graph is closed — and in SR2 those regions
+    sample as overwhelmingly instruction-like, so they are not padding.
+
+    So stop following and start looking: scan the unclaimed bytes for the
+    standard function prologue. Every hit is a *candidate*, validated the same
+    way a resolved pointer is before it counts, because inventing a function
+    is worse than missing one.
+
+    A gap's segment is inherited from the function it follows: a linear
+    address has many segment:offset spellings, and the neighbouring function's
+    is the one that keeps it addressable from the same chunk.
+    """
+    owner_by_end = {fn.hi: fn for fn in functions.values()}
+    candidates: set[FnKey] = set()
+
+    for lo, hi in gaps:
+        owner = owner_by_end.get(lo)
+        if owner is None:
+            continue
+        seg = owner.seg
+        base = seg * 16
+        region = bytes(target.lm[lo:hi])
+        for prologue in _PROLOGUES:
+            start = 0
+            while True:
+                at = region.find(prologue, start)
+                if at < 0:
+                    break
+                start = at + 1
+                off = lo + at - base
+                if 0 <= off < 0x10000 and plausible_code(target, seg, off,
+                                                         code_segs):
+                    candidates.add((seg, off))
+    return candidates - set(functions)
 
 
 def code_likeness(target, lo: int, hi: int, samples: int = 8) -> float:
@@ -555,7 +614,8 @@ def build_runs(functions: dict[FnKey, Function],
 
 def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
           curated: dict[int, str] | None = None,
-          resolve_indirect: bool = True, max_rounds: int = 6) -> Atlas:
+          resolve_indirect: bool = True, mine: bool = True,
+          max_rounds: int = 6) -> Atlas:
     target = cfg.load_target()
     seeds, names = _load_seeds(seeds_path)
     buckets = dict(getattr(cfg, "map_buckets", {}) or {})
@@ -565,15 +625,18 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
 
     # Dispatch tables live in uninitialised memory and are empty in the file,
     # so run whatever fills them first and read from emulated memory after.
-    memory = Memory(target)
+    memories = [Memory(target)]
     init_report: list[str] = []
     init_specs = list(getattr(cfg, "map_init", []) or [])
     if init_specs and resolve_indirect:
         from . import backends
         from .config import FnCfg
 
-        backend = backends.make(cfg, target)
         for spec in init_specs:
+            # A fresh machine per initialiser. Installing one driver
+            # overwrites the table the previous one wrote, so they must not
+            # share memory or only the last would ever be seen.
+            backend = backends.make(cfg, target)
             seg_text, _, off_text = spec.partition(":")
             fn_cfg = FnCfg(name=f"init {spec}",
                            gseg=int(seg_text, 16), off=int(off_text, 16),
@@ -587,7 +650,7 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                 # about hardware nothing here emulates. It has already
                 # written the tables by then, which is all we need.
                 init_report.append(f"{spec}: faulted (tables already written)")
-        memory = Memory(target, backend)
+            memories.append(Memory(target, backend))
 
     # Resolving indirect calls yields new entry points, which are themselves
     # walked and may contain further indirect calls. Iterate to a fixpoint —
@@ -598,7 +661,7 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
     if resolve_indirect:
         for rounds in range(1, max_rounds + 1):
             found = resolve(target, functions, target.dgroup_lin, code_segs,
-                            memory)
+                            memories)
             resolution.tables = found.tables
             resolution.slots = found.slots
             resolution.unresolvable = found.unresolvable
@@ -616,6 +679,25 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
             for i in range(len(claimed) - 1)
             if claimed[i + 1][0] > claimed[i][1]]
 
+    # Mining is a second discovery mechanism, not a refinement of the first:
+    # it finds functions nothing calls directly. Each mined candidate is a new
+    # entry point, so re-close the graph and re-account afterwards.
+    mined: set[FnKey] = set()
+    if mine:
+        for _ in range(max_rounds):
+            fresh = mine_gaps(target, gaps, functions, code_segs)
+            if not fresh:
+                break
+            mined |= fresh
+            functions = discover(cfg, target, set(functions) | fresh, names)
+            code_segs |= {seg for seg, _ in functions}
+            claimed = _merge([(f.lo, f.hi) for f in functions.values()])
+            gaps = [(claimed[i][1], claimed[i + 1][0])
+                    for i in range(len(claimed) - 1)
+                    if claimed[i + 1][0] > claimed[i][1]]
+        for fn in functions.values():
+            fn.bucket = classify(fn, buckets)
+
     # Score only the largest gaps — the rest are padding-sized and the
     # sampling would cost more than the answer is worth.
     gap_scores = {g: code_likeness(target, *g)
@@ -627,4 +709,5 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                  globals_count=sum(r.slots for r in runs), seeds=len(seeds),
                  claimed=claimed, gaps=gaps, image_size=len(target.lm),
                  segment_labels=labels, resolution=resolution, rounds=rounds,
-                 init_report=init_report, gap_scores=gap_scores)
+                 init_report=init_report, gap_scores=gap_scores,
+                 mined=len(mined))

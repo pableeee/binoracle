@@ -212,3 +212,12 @@ be resolved statically, so they are counted and reported rather than dropped
 
 Each of these lands behind an existing protocol; none should require
 touching the run loop.
+
+What each one is actually blocked on — and, more importantly, which of the
+tool's current assumptions have never been tested — is enumerated in
+[gaps.md](gaps.md). The short version: growth axis 1 needs the per-function
+ABI resolution that `Config.abi()` currently short-circuits; axis 2 needs the
+`Target` and `Loader` protocols to stop assuming "one lump at linear 0"; and
+both need to know whether the emulator's floating-point arithmetic can be
+trusted, which nobody has established, because no function swept to date
+contains a single float instruction.

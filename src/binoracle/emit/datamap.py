@@ -40,6 +40,7 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
         f"| Functions reached | **{len(fns)}** |",
         f"| — seeded from the project's own notes | {atlas.seeds} |",
         f"| — newly discovered by following calls | **{atlas.discovered}** |",
+        f"| — found by mining unclaimed regions | **{atlas.mined}** |",
         f"| Distinct global variables touched | **{atlas.globals_count}** |",
         f"| — grouped into arrays/structs | {len(atlas.runs)} runs |",
         f"| — already named by the project | "

@@ -159,7 +159,16 @@ out = "$SR2PC_ROOT/docs/sr2-data-map.md"
 # `video_driver_select` (FUN_1001_046e) fills the 20-slot table at DS:0xa0ae
 # that 68 call sites go through, then faults asking the BIOS about the
 # adapter. The fault is expected and harmless: the table is already written.
-init = ["1001:046e"]
+#
+# Each initialiser runs on its own fresh machine, because installing one
+# driver overwrites the table the previous one wrote — sharing memory would
+# find the last driver's functions and miss its siblings. The three
+# installers are the far calls `video_driver_select` branches between.
+init = [
+    "1001:046e",   # video_driver_select itself — installs whichever it picks
+    "3f32:111c",   # driver installer, called at 1001:04c3
+    "3719:01a6",   # driver installer, called at 1001:0597
+]
 
 # What each 64 KB code chunk is for, and therefore how its functions must be
 # validated. From sr2pc/docs/sr2-symbols.md's segment table.

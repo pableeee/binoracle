@@ -35,6 +35,10 @@ gear ratio is shrunk away.
                                                           C7 06 14 00 03 00
                     ret                                   C3
 
+`orphan` at 0x40 opens with the standard function prologue and is called
+by nothing, so it is invisible to call-graph discovery and findable only by
+mining unclaimed regions.
+
 `branchy` has four blocks with a known shape, so coverage can be asserted
 exactly: a generator that only produces `a >= 50` must leave the `.tiny`
 block unreached, and `cov` must name it and its guarding branch.
@@ -65,7 +69,11 @@ def _image() -> bytes:
     # 0x20  caller: call add (relative: 0x23 + 0xffed == 0x10); ret
     # Exists so the atlas's call-graph walk has an edge to follow.
     caller = bytes.fromhex("E8EDFF" "C3")
+    # 0x40  orphan: push bp; mov bp,sp; pop bp; ret — a textbook prologue,
+    # called by nothing. Only gap mining can find it.
+    orphan = bytes.fromhex("558BEC" "5D" "C3")
     img = bytearray(0x80)
+    img[0x40:0x40 + len(orphan)] = orphan
     img[0x10:0x10 + len(add)] = add
     img[0x20:0x20 + len(caller)] = caller
     img[0x30:0x30 + len(div)] = div

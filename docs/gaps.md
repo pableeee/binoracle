@@ -1,0 +1,285 @@
+# Known gaps and unverified assumptions
+
+binoracle's commands print their own blind spots — `cov` lists the blocks a
+sweep never entered, `probe` lists the addresses a function touched that
+nothing declared, `map` reports the fraction of the image no known function
+claims. B8 says a shortfall gets counted and reported, never dropped into a
+denominator.
+
+This document applies that discipline to the tool itself.
+
+Two categories, and the second is the dangerous one:
+
+* **Capability gaps** — things binoracle cannot do. Known, bounded, and
+  mostly uninteresting: you find out immediately, because it raises.
+* **Unverified assumptions** — things binoracle behaves as though it knows,
+  which nobody has actually checked. These do not raise. They are how a
+  differential tester ends up recording confident wrong answers, which is
+  the exact failure it exists to prevent.
+
+Every entry says what would close it, in a form that can come back false.
+
+---
+
+## Capability gaps
+
+### G1 — There is one address model, and it is 16-bit segmented
+
+`Layout` (`target.py`) is built entirely from x86-16 real-mode facts:
+`ghidra_base` in paragraphs, a mandatory `dgroup`, a `sentinel` that is a
+*segment*, and a `stack_seg` carrying the small-model near-pointer warning.
+`Target.lin()` is `(gseg - ghidra_base) * 16 + off`.
+
+A flat 32-bit target has none of these. There is no representation for one.
+
+**Cost:** blocks every non-segmented target.
+
+**What survives:** the naming layer (B4) needs no change. `state.py` already
+accepts `lin:0x…` absolute locations alongside `ds:0x…`, so a flat target
+declares state with the escape hatch as its *primary* form. That was not
+designed for this and works anyway.
+
+**Closed when:** a flat `Layout` variant exists, `ds:` raises a clear error
+on a flat target rather than silently adding `dgroup_lin = 0`, and the sr2pc
+goldens still reproduce byte-identically (B1).
+
+### G2 — A loaded binary is one lump of bytes at linear 0
+
+`loaders.load()` returns `bytes`. `Target.__init__` rejects anything larger
+than `mem_size` and the backend does `mem_write(0, target.lm)`.
+
+That cannot express an image whose pieces load at separate addresses, and
+every modern container has them. Measured on a real one (see Evidence): three
+objects at `0x10000` / `0xf0000` / `0x100000`, one of which is 424 KB in
+memory but 151 KB on disk — the rest is a zero-fill tail the loader must
+conjure — plus a 238 KB relocation table that has to be applied before any of
+it is executable.
+
+Related, and already documented at `loaders/mz.py`: **MZ relocations are not
+applied either.** The sr2pc convention makes that sufficient, but it is a
+convention, not a general property. The symptom if a target violates it is a
+fault at a nonsense CS:IP.
+
+**Cost:** blocks LE, PE, ELF — everything except MZ and `flat`.
+
+**Closed when:** `Loader` returns a segment list (base, data, vsize, perms)
+plus an entry point, `mz` is one segment at base 0, and a loader unit test
+builds a multi-segment container with a hand-written fixup table and asserts
+the fixups land.
+
+### G3 — One ABI family, and the per-function `call` field is partly a lie
+
+`Config.abi()` returns `abi.make("near-cdecl")` unconditionally. The comment
+says why — `cdecl16` handles near and far internally, so a single instance
+covers every function in a v1 config — and it is honest about the debt:
+*"Revisit when a second family lands."*
+
+The consequence is that `[fn.x] call = …` selects near vs far *within*
+cdecl16 and cannot select anything else. A config cannot mix conventions.
+
+**Cost:** blocks register-based conventions (Watcom `__watcall`), pascal,
+stdcall, and any target that mixes.
+
+**Closed when:** `Config.abi()` resolves per-function, and a config with two
+functions under two different conventions sweeps correctly.
+
+### G4 — Every value in the system is an integer
+
+This is the deepest one, because it is not confined to a module.
+
+* `state.py`'s type grammar is `^([ui])(8|16|32)((\[\d+\])*)$` — no `f32`,
+  no `f64`, no 64-bit anything. `read`/`write` are `int.from_bytes` /
+  `to_bytes` end to end.
+* `Abi.call()` is typed `-> int` and returns AX. There is no `ret` field on
+  `FnCfg`: a function's return value is always an integer register.
+* `emit.rust`'s `rust_elem` is an integer type by construction.
+* `fixture.py`, `diff.py` and `shrink.py` all compare with `==`, which is
+  the right comparison for integers and an open question for floats (see
+  **U4**).
+
+Nothing here is wrong. It reflects every target the tool has ever swept.
+
+**Cost:** blocks any function that takes, returns, or mutates floating-point
+state — which on a 3D or physics target is most of the interesting ones.
+
+**Closed when:** the type grammar accepts `f32`/`f64`, `FnCfg` declares a
+return type, the emitter writes float fixtures as bit patterns (never
+decimal round-trips — B2), and **U4** has a written policy.
+
+### G5 — Snapshot/reset copies all of memory
+
+`snapshot()` reads `mem_size` bytes into a Python `bytes`; `reset()` writes
+them back. At the 1 MB of a real-mode target this is fast enough to have been
+the headline M1 win (three orders of magnitude over fresh-emulator-per-case).
+
+It is linear in mapped memory, so it stops being free the moment a target
+maps a heap.
+
+**Cost:** none today. A latent performance cliff, not a correctness problem.
+
+**Closed when:** reset is driven by the segment list, and — only if measured
+numbers demand it — by dirty pages via the existing `UC_HOOK_MEM_WRITE` path.
+Measure before building that.
+
+### G6 — No interrupt or syscall handling
+
+Documented at `backends/unicorn16.py`. A swept function that issues `INT 21h`
+mid-call will fault. sr2pc swept nine subsystems without ever needing one,
+which is evidence that it's rare in the functions worth sweeping, not
+evidence that it can't happen.
+
+**Closed when:** a backend hook table maps interrupt → Python handler, driven
+by a target that actually needs it.
+
+---
+
+## Unverified assumptions
+
+### U1 — That the emulator's floating-point arithmetic is correct
+
+**No function binoracle has ever swept contains a floating-point
+instruction.** Every fixture in existence, both golden targets, the entire
+synthetic test suite: integer only.
+
+So the tool's foundational claim — *the emulator executing the original
+machine code is ground truth* — has never been tested outside integer
+arithmetic. For integers it is close to unfalsifiable: addition has one
+answer and an emulator either produces it or is visibly broken. Floating
+point is a large specification with a lot of fine print, implemented to
+varying fidelity, and x87's 80-bit internal format is a corner emulators are
+known to approximate.
+
+If Unicorn's x87 is not bit-accurate, binoracle applied to a float target is
+not an oracle. It is an efficient way to generate and permanently commit
+wrong fixtures, with a golden test guarding their wrongness.
+
+**This is the one gap that invalidates results rather than blocking them.**
+
+**Closed when:** a spike runs a representative vector of `fld`/`fmul`/`fdiv`/
+`fsqrt`/comparison/transcendental operations through Unicorn and against the
+host FPU, and reports bit-level agreement or the exact shape of the
+disagreement. Cheap, and it gates everything downstream of **G4**.
+
+### U2 — That the read-hook corruption is specific to x86-16
+
+B8 records the finding precisely: `UC_HOOK_MEM_READ` makes SR2's
+`FUN_1001_cb98` fault on 6 of 40 cases that are clean without it, in Unicorn
+2.1.4's x86-16 mode, with `UC_HOOK_MEM_WRITE` and `UC_HOOK_CODE` clean. That
+is why `probe` takes writes dynamically and reads by static decode, and why
+indexed reads (`[bx+si]`) are reported as unresolved.
+
+What is *not* known: whether the bug is mode-specific, and whether it
+survives a Unicorn upgrade. Neither is pinned by a test. B8's rule — check
+any new hook against a known-clean sweep — is a rule about hooks, not a
+regression guard on this one.
+
+**Cost, if it is mode-specific:** `probe` is carrying a real accuracy
+limitation on other architectures for no reason.
+
+**Closed when:** the elimination table is re-run per backend, and its result
+recorded here per (arch, Unicorn version) rather than asserted globally.
+
+### U3 — That a wrong calling convention announces itself
+
+B6 exists because the predecessor silently returned AX from runs that
+faulted or ran away. `call()` now raises unless execution reaches the
+sentinel.
+
+That catches a call which *broke*. It does not catch a call that ran fine on
+the wrong inputs. If arguments are placed where the callee doesn't look, the
+callee reads whatever was lying there, executes normally, returns cleanly,
+and produces a plausible number. Every B6 check passes.
+
+This has never mattered, because there has only ever been one convention and
+it was inherited from a working harness. The moment a second one exists, ABI
+selection becomes an unchecked assumption sitting directly upstream of every
+recorded fixture.
+
+**Closed when:** convention selection is *determined* rather than declared —
+`probe` can do it, by calling with distinguishable sentinel values in
+registers and on the stack and reporting which locations the callee actually
+reads — and a mismatch between the determined and declared convention warns.
+
+### U4 — That "the port matched" is a yes/no question
+
+B1 is stated in bytes: the golden fixtures are the specification, and any
+change that moves those bytes is a bug by definition. That rule is what makes
+a fixture a spec instead of a suggestion, and it was written in a world where
+every value was an integer.
+
+Floating point breaks the premise rather than the rule. A 1990s binary
+computes intermediates at 80 bits; a modern port computes at 64. Both follow
+their specifications; the low bits differ. Bit-exact comparison reports a
+correct port as broken. Tolerant comparison lets real bugs through.
+
+There is currently no policy, no per-variable tolerance, and no place to put
+one.
+
+**Proposed** (recorded here so it is argued rather than absorbed): tolerance
+is permitted in `diff` — the live comparison against a port, where the
+80-vs-64-bit mismatch is structural and unavoidable — and **forbidden in
+`emit`**, where fixtures record the original's exact bit patterns. B1 and B2
+stay intact; the fuzziness is confined to the one place that structurally
+needs it and is declared per variable, never global.
+
+**Closed when:** that policy (or a better one) is written into
+`config-reference.md` and `generators.md`, and enforced.
+
+### U5 — That all mutable state lives in mapped memory
+
+`snapshot()`/`reset()` restore memory. They do not touch CPU state.
+
+`Cdecl16.call` writes DS, ES, SS, SP, CS, IP on every call and leaves
+everything else as the previous case left it: AX/BX/CX/DX/SI/DI/BP, the flags
+register, and the entire x87 stack including its depth. Case *n+1* begins
+with case *n*'s leftovers.
+
+Under 16-bit cdecl this is benign — arguments arrive on the stack, so nothing
+reads the stale registers, and no swept function has touched the FPU (**U1**).
+Benign by circumstance is not the same as correct, and both circumstances
+change together:
+
+* A **register-passing convention** makes leftover registers live input. Any
+  argument the ABI doesn't explicitly write is last case's value.
+* **x87 has an eight-deep stack with wraparound.** A function that pushes
+  without popping leaves it deeper each call; after eight cases `fld`
+  overflows and the results change. That is a B2 violation — same seed, same
+  n, different bytes, depending on nothing but case ordering.
+
+**Closed when:** the ABI zeroes or explicitly initializes the full
+architectural state it does not otherwise define, including `FNINIT` for the
+FPU, and a test asserts that running case *k* alone and running it after
+*k−1* others give identical results.
+
+---
+
+## Evidence
+
+The register above is not speculative; most entries were found by trying to
+point the tool at a target it wasn't built for.
+
+**sr2pc** (Street Rod 2, x86-16 MZ) is the target every current invariant was
+derived from, and the source of the read-hook finding (U2) and the
+silent-garbage-AX scar (B6, and its limit in U3).
+
+**Carmageddon** (1997, DOS) was parsed as a candidate second-architecture
+target and produced the concrete numbers in G1/G2/G4:
+
+```
+CARMA.EXE — MZ/LE, DOS/4GW, Watcom C, no packer
+  obj1  base=0x010000  vsize=0xd15e9  READ|EXEC|32BIT   210 pages
+  obj2  base=0x0f0000  vsize=0x054a0  READ|EXEC|32BIT     6 pages
+  obj3  base=0x100000  vsize=0x67a30  READ|WRITE|32BIT   37 pages on disk,
+                                                         273 KB BSS tail
+  fixup section 0x3a55e bytes    entry obj1:0xac1c0
+```
+
+It is a BRender 1.x title built for **floating-point**, not fixed-point
+scalars — the code object is dense with `fld`/`fmul`/`fstp`/`fxch`. That is
+what promoted U1 from a theoretical concern to the gating question for a
+32-bit milestone: the first realistic non-segmented DOS target is also a
+target the tool cannot currently produce trustworthy answers for, and nobody
+knew that until someone looked.
+
+No Carmageddon data lives in this repository (B3). The measurements above
+were taken from a local install and are reproducible from any copy.

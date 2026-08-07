@@ -155,3 +155,49 @@ def test_cli_writes_the_file(synthetic_project, seeds_file, tmp_path, capsys):
 def test_cli_without_seeds_explains_itself(synthetic_project, capsys):
     assert main(["map", "-c", str(synthetic_project)]) == 2
     assert "no seed source" in capsys.readouterr().err
+
+
+# --- gap mining -------------------------------------------------------------
+
+ORPHAN = (0, 0x40)
+
+
+@pytest.fixture
+def mining_seeds(synthetic_project):
+    """Two seeds that straddle the orphan, so it falls in a gap *between*
+    claimed regions rather than off the end."""
+    p = synthetic_project.parent / "symbols_wide.md"
+    p.write_text("`FUN_1000_0020` | `caller`\n`FUN_1000_0050` | `branchy`\n")
+    return p
+
+
+def test_mining_finds_a_function_nothing_calls(synthetic_project, mining_seeds):
+    """The orphan is reachable by no call instruction anywhere. Following the
+    call graph cannot find it; scanning unclaimed bytes for a prologue can."""
+    cfg = config.load(synthetic_project)
+
+    walked = atlas.build(cfg, mining_seeds, mine=False)
+    assert ORPHAN not in walked.functions
+
+    mined = atlas.build(cfg, mining_seeds, mine=True)
+    assert ORPHAN in mined.functions
+    assert mined.mined >= 1
+    assert mined.claimed_bytes > walked.claimed_bytes
+
+
+def test_mining_is_reported_not_silent(synthetic_project, mining_seeds):
+    cfg = config.load(synthetic_project)
+    built = atlas.build(cfg, mining_seeds, mine=True)
+    assert "found by mining unclaimed regions" in datamap.render(built)
+
+
+def test_mined_candidates_are_validated(synthetic_project, mining_seeds):
+    """Every prologue-looking byte pair is a candidate, but only ones that
+    decode as real code may count — inventing a function is worse than
+    missing one."""
+    cfg = config.load(synthetic_project)
+    target = cfg.load_target()
+    # A lone prologue at the very end of the image has nothing after it to
+    # decode, so it must be rejected.
+    assert not atlas.plausible_code(target, 0, len(target.lm) - 2, {0})
+    assert atlas.plausible_code(target, 0, 0x40, {0})
