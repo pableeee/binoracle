@@ -120,6 +120,15 @@ Reproducibility is the product. The rules:
 * Cases are consumed lazily, one fully executed before the next is drawn —
   the same interleaving as a hand-written loop, so seeds transfer between
   the old scripts and binoracle.
+* **`cases()` must terminate. The runner does not truncate it.** `n` is a
+  request handed to the generator, not a limit the runner enforces, so an
+  unbounded `while True:` topping up with random draws never returns: it
+  climbs to gigabytes of RSS with no output and looks exactly like a hung
+  emulator. The reason `n` is advice rather than a cap is that some
+  generators rightly ignore it — `career_eligibility` yields a fixed grid of
+  2,420 because the case list is a fact about the function rather than a
+  draw, and an `islice(…, n)` in the runner would silently mutilate it. If
+  your case space is infinite, bound it yourself: `for _ in range(n)`.
 * Need randomness in `setup()` or table synthesis? Use a *fixed-seed*
   `binoracle.gen.lcg16` (or your own), never the shared rng — per-run
   constants must not shift when `n` changes.
