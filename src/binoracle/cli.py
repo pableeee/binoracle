@@ -7,10 +7,12 @@
     binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
     binoracle probe  <fn> [-n N] [--seed S]                 state read/written
     binoracle abi    <fn> [-n N] [--seed S]                 determine the convention
+    binoracle verified [-n N] [--baseline FILE] [--shim CMD]  verified-byte share
     binoracle map    [-o FILE]                              whole-binary atlas
 
 `diff` exits 1 when the port disagrees with the binary, so it drops into CI.
 `abi` exits 1 when the binary contradicts the declared calling convention.
+`verified` exits 1 when a baseline is given and the numbers went backwards.
 
 All commands take `-c/--config` (default: ./oracle.toml).
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from . import __version__, config, emit, runner
 from . import probe as probe_defaults
@@ -199,6 +202,17 @@ def main(argv: list[str] | None = None) -> int:
     p_map.add_argument("--seeds", help="override [map].seeds")
     p_map.add_argument("--title", default="Data map")
 
+    p_ver = sub.add_parser("verified", help="what share of the binary is "
+                                           "actually verified, by bytes")
+    p_ver.add_argument("-c", "--config", default="oracle.toml")
+    p_ver.add_argument("-n", type=int, default=64,
+                       help="cases per function (default 64)")
+    p_ver.add_argument("--seed", type=int, default=0)
+    p_ver.add_argument("--shim", help="port shim command; upgrades functions "
+                                      "the port matches to the `diffed` tier")
+    p_ver.add_argument("--baseline", help="JSON baseline: compared against and "
+                                          "written if absent")
+
     p_abi = sub.add_parser("abi", help="determine the calling convention from "
                                        "the binary, and check the declaration")
     _add_common(p_abi)
@@ -217,6 +231,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "map":
         return _map(cfg, args)
+
+    if args.cmd == "verified":
+        from . import verified as verified_mod
+        report = verified_mod.measure(cfg, n=args.n, seed=args.seed,
+                                      shim_cmd=args.shim)
+        print(report.render())
+        if not args.baseline:
+            return 0
+        path = Path(args.baseline)
+        if not path.exists():
+            verified_mod.save_baseline(report, path)
+            print(f"\nwrote baseline {path}")
+            return 0
+        bad = report.regressions(verified_mod.load_baseline(path))
+        if bad:
+            print("\nverification regressed:", file=sys.stderr)
+            for line in bad:
+                print(f"  - {line}", file=sys.stderr)
+            return 1
+        print(f"\nno regression against {path}")
+        return 0
 
     if args.cmd == "abi":
         from . import abicheck

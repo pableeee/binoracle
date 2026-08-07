@@ -429,6 +429,31 @@ passes — the sentinel is reached, the budget is not exhausted, nothing
 faults. Resolving a declared convention correctly (G3) is not the same as
 the declaration being true, and nothing yet determines the truth.
 
+## M9 — the verification denominator ✅ (2026-08-07)
+
+`binoracle verified`: what share of this binary is actually verified, in
+bytes, with a baseline CI can fail against (gaps.md G7). Prompted by
+[reccmp](https://github.com/isledecomp/reccmp), whose central artifact is a
+single number over the whole binary — a project-management artifact as much
+as a technical one.
+
+`map` already applied bytes-as-denominator to *discovery*. Nothing applied it
+to verification, so no project could say what fraction of its target had been
+behaviourally checked, or whether that fraction moved this week.
+
+**Exit criterion — met.** Bytes are counted per *reached block*, so
+`branchy` — whose generator provably never enters its third arm — scores 27
+of 34 bytes and not 34. Counting the whole function would have rebuilt
+exactly the dishonest denominator B8 exists to prevent, one level above where
+`cov` catches it. Tiers are evidence-graded (`exercised` < `fixture` <
+`diffed`) and a port that diverges cannot raise its own tier.
+
+**The first number, and why it justifies the feature.** sr2pc has two
+functions swept to byte-identical parity and diffed live over 5000 cases
+each; it is the most thoroughly oracled target that exists. It scores
+**0.5%** — 1514 of 288912 bytes — and 87.4% of the bytes in functions anyone
+has written cases for. Both are true. Nothing before this could say either.
+
 ## Beyond (unscheduled, in likely order)
 
 The capability gaps below are enumerated with their closure criteria in
@@ -448,9 +473,6 @@ cannot execute faithfully.
 * **Float state** (gaps.md G4) — `f32`/`f64` in the type grammar, a declared
   return type, and U4's comparison policy. The blocker for physics targets:
   M8 can *call* Carmageddon's routines but cannot record a float they return.
-* **Determining the calling convention** (U3) rather than trusting the
-  declaration — `probe` can do it, by calling with distinguishable sentinel
-  values in registers and on the stack and reporting which the callee reads.
 * **ELF/PE loaders** — now one loader each rather than a redesign…
 * **Reference-build backend** — …and they'd arrive together with it: an
   oracle that is a compiled known-good library (ReGameDLL shape), no

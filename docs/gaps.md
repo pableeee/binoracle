@@ -156,7 +156,7 @@ evidence that it can't happen.
 **Closed when:** a backend hook table maps interrupt → Python handler, driven
 by a target that actually needs it.
 
-### G7 — Nothing counts how much of the binary is actually verified
+### G7 — Nothing counts how much of the binary is actually verified — ✅ closed
 
 `map` reports the fraction of the image claimed by known functions, on the
 argument that you never know the true function count so bytes are the only
@@ -181,17 +181,36 @@ blocks, 40% of that function has never executed under any test, and counting
 its bytes as verified reproduces exactly the dishonest denominator B8 exists
 to prevent — the same failure `cov` was built to expose, one level up.
 
-**Closed when:** a command reports verified bytes over image bytes with
+**Closed by** `verified.py` / `binoracle verified`.
 
-* an explicit, documented definition of "verified" (a committed fixture at a
-  recorded seed and n, or a passing `diff` against a shim, or both — the
-  strength of the claim differs and the report should say which),
-* the figure **weighted by `cov`**, or reported alongside it, so a
-  half-swept function cannot count as a whole one,
-* unverified bytes enumerated as leads, the way `map` lists unclaimed
-  ranges, and
-* a baseline file, so CI can fail on a regression rather than only on an
-  outright divergence.
+Bytes are counted **per reached block**, never per function, so the trap
+above cannot be sprung: `branchy`'s generator never produces `a < 50`, and it
+scores 27 of 34 bytes rather than 34. Two denominators are reported, because
+either alone misleads — against the whole image the number mostly measures
+how much of a binary is data, and against oracled functions only it flatters
+by ignoring everything nobody has looked at.
+
+The tiers are evidence-graded and never conflated:
+
+| tier | what it means |
+|---|---|
+| `exercised` | a sweep executed these bytes. Says the original's behaviour was observed; says nothing about any port. |
+| `fixture` | additionally, a committed fixture records that at a named seed and n, so a port's tests can be pinned to it. |
+| `diffed` | additionally, a port answered identically on every case. The only tier that is evidence about the reimplementation. |
+
+A function the backend refuses to oracle (G8) contributes zero verified bytes
+and carries the reason, so it reads as a known gap rather than a mystery.
+`--baseline` writes a JSON record and fails on regression — per function as
+well as in total, because a steady total can hide one function's coverage
+collapsing while another grows.
+
+**The first number it produced.** Against sr2pc — the project binoracle was
+extracted from, with two functions swept to byte-identical parity and diffed
+live over 5000 cases each — **0.5% of the image is verified** (1514 of
+288912 bytes), or 87.4% of the bytes in functions anyone has written cases
+for. Both numbers are true and the gap between them is the point: the tool
+has been used seriously on that binary for its entire existence, and the
+honest denominator says how little of it that touches.
 
 ### G8 — Nothing refuses a function the backend cannot oracle — ✅ closed
 

@@ -134,6 +134,14 @@ where the port has one.
 | `rust_elem` | `"i32"` | Element type of the emitted arrays (`"i16"`, `"i32"`, …). Must hold every value in the fixture. |
 | `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
 
+## Fixtures directory (convention, not configuration)
+
+`binoracle verified` treats `fixtures/<fn>.jsonl`, beside the toml, as the
+committed record that earns a function the `fixture` tier. Nothing else reads
+it; `emit -o` chooses its own path. A file merely being present is weak
+evidence, which is why the tier it earns is weak — it says a record exists,
+not that anything agrees with it.
+
 ## `[map]` — the whole-binary atlas
 
 Read only by `binoracle map`; every key optional except `seeds`.
