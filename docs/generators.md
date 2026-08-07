@@ -167,3 +167,9 @@ should compute it the same way.
 5. Sanity-check the summary (does anything *change*? do the changed counts
    smell right?), then widen the sweep and `emit` the fixture into your
    port's tests.
+6. **Run `binoracle cov <fn>`.** It names the branches your cases never
+   reach. Some will be deliberate (a mode you're not porting, a teardown path
+   you keep shut) — write those down in the generator's docstring. The rest
+   are gaps: branches of the real binary that nothing in your fixture
+   exercises, so nothing proves the port implements them. Widening a case
+   generator to reach one is usually a two-line change.

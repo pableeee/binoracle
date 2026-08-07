@@ -47,7 +47,7 @@ reverse-engineering / native port):
 | Named state (structs, words, arrays + elements, signed views) | ✅ working |
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
-| Basic-block sweep coverage | 🔜 M4 ([roadmap](docs/roadmap.md)) |
+| Basic-block sweep coverage (`cov`) | ✅ working |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
 
 ## Install
@@ -152,6 +152,31 @@ The random 2-field state that failed becomes the boundary case that explains
 why. On a real function with 26 correlated fields, that difference is the
 whole debugging session. `diff` exits non-zero on divergence, so it also
 works as a CI gate.
+
+## Is your sweep actually exhaustive?
+
+A sweep that never enters half the function is quietly lying, and the fixture
+it emits inherits the lie. `binoracle cov` disassembles the function, runs the
+sweep with an instruction trace, and reports what never ran — plus the branch
+guarding each unreached block:
+
+```
+$ binoracle cov powertrain_step -n 240 --seed 20260726
+powertrain_step (FUN_1001_cb98) — 240 cases
+  blocks:       72/79 (91%)
+  instructions: 236/252 (94%)
+
+7 block(s) never reached:
+  1001:cdb0  mov ax, word ptr [0xa206]
+      <- 1001:cda9 `je not taken` (reached)
+  ...
+```
+
+That first one is real: `DS:0xa206` is the automatic-gearbox shift point, and
+the generator pins automatic transmissions off — a documented gap the tool
+found on its own. The rest of the list is the actionable part: branches of the
+original binary that no fixture vector has ever executed, so nothing yet
+proves the port implements them.
 
 ## Documentation
 

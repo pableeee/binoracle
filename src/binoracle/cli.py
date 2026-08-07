@@ -4,7 +4,7 @@
     binoracle emit   <fn> [--format rust|jsonl] [-o FILE]   sweep + render fixture
     binoracle diff   <fn> --shim CMD [--shrink]             live port comparison
     binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
-    binoracle cov    <fn>                                   (M4) block coverage
+    binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
 
 `diff` exits 1 when the port disagrees with the binary, so it drops into CI.
 
@@ -110,17 +110,22 @@ def main(argv: list[str] | None = None) -> int:
                           help="the divergent case, as a JSON object")
     p_shrink.add_argument("--max-rounds", type=int, default=8)
 
-    p_cov = sub.add_parser("cov", help="(M4, not yet implemented)")
+    p_cov = sub.add_parser("cov", help="which blocks the sweep actually reached")
     _add_common(p_cov)
 
     args = ap.parse_args(argv)
 
-    if args.cmd == "cov":
-        print("binoracle cov: not implemented yet (M4 — see docs/roadmap.md)",
-              file=sys.stderr)
-        return 2
-
     cfg = config.load(args.config)
+
+    if args.cmd == "cov":
+        from . import cov as cov_mod
+        try:
+            result = cov_mod.measure(cfg, args.fn, n=args.n, seed=args.seed)
+        except RuntimeError as e:
+            print(f"{e}", file=sys.stderr)
+            return 2
+        print(result.report())
+        return 0
 
     if args.cmd == "diff":
         return _diff(cfg, args)

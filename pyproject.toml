@@ -12,6 +12,7 @@ authors = [{ name = "Pablo Duco" }]
 requires-python = ">=3.10"
 dependencies = [
     "unicorn>=2.0",
+    "capstone>=5.0",                       # static CFG discovery for `cov`
     "tomli>=2.0; python_version < '3.11'",
 ]
 

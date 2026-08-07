@@ -1,13 +1,271 @@
-"""Sweep coverage — M4, interface typed ahead of implementation.
+"""Sweep coverage: which branches of the function did the cases actually reach?
 
-A sweep that never reaches half the function's branches is quietly lying
-about being exhaustive. Plan: hook basic-block entry (UC_HOOK_BLOCK) during
-`runner.run`, collect block start addresses within the swept function, and
-report blocks-hit — plus, when Ghidra function bounds are provided
-(ghidra_out/*_functions.json ingestion, also M4), the addresses NOT hit, which
-is the actionable list: each one is a branch the generator never exercises.
+A sweep that never enters half a function is quietly lying about being
+exhaustive, and the fixture it emits inherits that lie. `binoracle cov`
+answers the question directly: statically discover the function's basic
+blocks, run the sweep with an instruction trace, and report what was never
+executed — with the branch that guards each unreached block, which is the
+part you can act on.
+
+Two deliberate choices:
+
+* **Static CFG from the binary, not from Ghidra.** A worklist disassembly
+  from the entry point needs no export step and no second source of truth.
+  Indirect branches (jump tables) cannot be followed, so they are *counted
+  and reported* rather than silently dropped — a coverage figure whose
+  denominator is quietly wrong is worse than none.
+* **Instruction-level tracing, not `UC_HOOK_BLOCK`.** Unicorn's blocks are
+  its translator's, and its boundaries need not match a static CFG's; that
+  mismatch would show up as phantom misses. Every executed instruction
+  address is recorded instead, and a block counts as reached when its leader
+  ran. Slower, but the number means what it says.
+
+Coverage is inherently backend-specific — it asks the execution engine what
+it did. `Backend`s that cannot answer simply do not offer `trace_instructions`
+and `cov` says so. (A reference-build backend would use gcov instead, and
+report through the same shape.)
 """
 
 from __future__ import annotations
 
-raise NotImplementedError("binoracle.cov lands in M4 — see docs/roadmap.md")
+from dataclasses import dataclass, field
+
+from .config import Config, FnCfg
+from .runner import Runner
+
+# Instructions that end a block without transferring control anywhere we can
+# follow. `hlt` included so a wildly wrong entry point terminates rather than
+# disassembling the whole image.
+_TERMINATORS = {"ret", "retf", "iret", "iretd", "hlt"}
+_UNCONDITIONAL = {"jmp"}
+# A far *jump* leaves the function for somewhere we cannot resolve; a far
+# *call* returns, so the block continues after it (handled with near calls).
+_FAR_JUMP = {"ljmp", "jmpf"}
+
+
+@dataclass
+class Block:
+    """One basic block, addressed by its offset inside the code segment."""
+    off: int
+    end: int                      # offset just past the last instruction
+    insns: list[int] = field(default_factory=list)
+    terminator: str = ""
+    # Offsets of blocks that can transfer control here, with the mnemonic
+    # that does it — "who would have to branch for this to run?"
+    preds: list[tuple[int, str]] = field(default_factory=list)
+
+
+@dataclass
+class Coverage:
+    fn: FnCfg
+    blocks: dict[int, Block]
+    hit: set[int]                 # block offsets reached
+    executed: set[int]            # instruction offsets executed
+    unresolved: list[tuple[int, str]] = field(default_factory=list)
+    cases: int = 0
+    disasm: dict[int, str] = field(default_factory=dict)
+
+    @property
+    def total_insns(self) -> int:
+        return sum(len(b.insns) for b in self.blocks.values())
+
+    @property
+    def hit_insns(self) -> int:
+        return sum(1 for b in self.blocks.values()
+                   for i in b.insns if i in self.executed)
+
+    @property
+    def missed(self) -> list[Block]:
+        return [b for off, b in sorted(self.blocks.items()) if off not in self.hit]
+
+    def gname(self, off: int) -> str:
+        """Offset -> the Ghidra-style address the RE notes use."""
+        return f"{self.fn.gseg:04x}:{off:04x}"
+
+    def report(self) -> str:
+        nb, nh = len(self.blocks), len(self.hit)
+        ni, nhi = self.total_insns, self.hit_insns
+        pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "n/a"
+
+        lines = [
+            f"{self.fn.name} ({self.fn.ghidra_name}) — {self.cases} cases",
+            f"  blocks:       {nh}/{nb} ({pct(nh, nb)})",
+            f"  instructions: {nhi}/{ni} ({pct(nhi, ni)})",
+        ]
+
+        missed = self.missed
+        if not missed:
+            lines.append("\nEvery discovered block was reached.")
+        else:
+            lines.append(f"\n{len(missed)} block(s) never reached:")
+            for b in missed:
+                first = self.disasm.get(b.off, "?")
+                lines.append(f"  {self.gname(b.off)}  {first}")
+                for pred_off, mnemonic in b.preds:
+                    reached = "reached" if pred_off in self.hit else "also unreached"
+                    lines.append(f"      <- {self.gname(pred_off)} "
+                                 f"`{mnemonic}` ({reached})")
+                if not b.preds:
+                    lines.append("      <- no direct predecessor found "
+                                 "(indirect branch target, or dead code)")
+
+        if self.unresolved:
+            lines.append(f"\n{len(self.unresolved)} indirect branch(es) not "
+                         f"followed statically — blocks reachable only through "
+                         f"them are missing from the denominator:")
+            for off, text in self.unresolved:
+                lines.append(f"  {self.gname(off)}  {text}")
+        return "\n".join(lines)
+
+
+def _decoder(target):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    return md
+
+
+def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
+        dict[int, Block], list[tuple[int, str]], dict[int, str]]:
+    """Worklist disassembly from `fn`'s entry: basic blocks, unresolved
+    indirect branches, and one-line disassembly per instruction.
+
+    Calls are *not* followed — a callee is its own function, and sweeping its
+    coverage is a separate question (give it its own `[fn.…]` entry).
+    """
+    from capstone import CS_GRP_CALL, CS_GRP_JUMP, CS_GRP_RET
+    from capstone.x86 import X86_OP_IMM
+
+    md = _decoder(target)
+    code_base = target.real_seg(fn.gseg) * 16
+    image = target.lm
+
+    insns: dict[int, tuple[int, str, str]] = {}   # off -> (size, mnemonic, text)
+    edges: list[tuple[int, int, str]] = []        # (from_off, to_off, mnemonic)
+    leaders: set[int] = {fn.off}
+    unresolved: list[tuple[int, str]] = []
+    ends: set[int] = set()                        # offsets whose block terminates
+
+    worklist = [fn.off]
+    while worklist:
+        off = worklist.pop()
+        while True:
+            if off in insns or len(insns) >= max_insns:
+                break
+            lin = code_base + off
+            chunk = bytes(image[lin:lin + 16])
+            decoded = list(md.disasm(chunk, off, count=1))
+            if not decoded:
+                unresolved.append((off, "<undecodable>"))
+                ends.add(off)
+                break
+            ins = decoded[0]
+            text = f"{ins.mnemonic} {ins.op_str}".strip()
+            insns[off] = (ins.size, ins.mnemonic, text)
+            nxt = off + ins.size
+
+            groups = set(ins.groups)
+            if ins.mnemonic in _TERMINATORS or CS_GRP_RET in groups:
+                ends.add(off)
+                break
+
+            if ins.mnemonic in _FAR_JUMP:
+                unresolved.append((off, text))
+                ends.add(off)
+                break
+
+            if CS_GRP_CALL in groups:
+                # Neither near nor far calls are followed — a callee is its own
+                # function. Execution resumes at the next instruction.
+                off = nxt
+                continue
+
+            if CS_GRP_JUMP in groups:
+                ops = ins.operands
+                direct = ops and ops[0].type == X86_OP_IMM
+                if direct:
+                    tgt = ops[0].imm
+                    leaders.add(tgt)
+                    edges.append((off, tgt, ins.mnemonic))
+                    worklist.append(tgt)
+                else:
+                    unresolved.append((off, text))
+                if ins.mnemonic in _UNCONDITIONAL:
+                    ends.add(off)
+                    break
+                # Conditional (incl. loop/jcxz): the fall-through is a leader.
+                leaders.add(nxt)
+                edges.append((off, nxt, f"{ins.mnemonic} not taken"))
+                ends.add(off)
+                worklist.append(nxt)
+                break
+
+            off = nxt
+
+    # Second pass: cut the instruction stream into blocks at the leaders.
+    blocks: dict[int, Block] = {}
+    ordered = sorted(insns)
+    for leader in sorted(leaders):
+        if leader not in insns:
+            continue                      # target outside what we decoded
+        block = Block(off=leader, end=leader)
+        cur = leader
+        while cur in insns:
+            block.insns.append(cur)
+            size, mnemonic, _ = insns[cur]
+            block.end = cur + size
+            if cur in ends:
+                block.terminator = mnemonic
+                break
+            nxt = cur + size
+            if nxt in leaders:            # the next leader starts a new block
+                block.terminator = "fallthrough"
+                break
+            cur = nxt
+        blocks[leader] = block
+
+    # Fall-through edges between adjacent blocks that do not end in a branch.
+    for off, block in blocks.items():
+        if block.terminator == "fallthrough" and block.end in blocks:
+            edges.append((off, block.end, "fall through"))
+
+    block_starts = set(blocks)
+    for src, dst, mnemonic in edges:
+        if dst in block_starts:
+            owner = _owning_block(blocks, src)
+            if owner is not None:
+                blocks[dst].preds.append((owner, mnemonic))
+
+    disasm = {off: text for off, (_, _, text) in insns.items()}
+    return blocks, unresolved, disasm
+
+
+def _owning_block(blocks: dict[int, Block], insn_off: int) -> int | None:
+    for off, block in blocks.items():
+        if insn_off in block.insns:
+            return off
+    return None
+
+
+def measure(cfg: Config, fn_name: str, n: int, seed: int) -> Coverage:
+    """Sweep with tracing on, and match what ran against the static CFG."""
+    runner = Runner(cfg, fn_name)
+    fn = runner.fn
+    if not hasattr(runner.backend, "trace_instructions"):
+        raise RuntimeError(
+            f"the {cfg.target.arch} backend cannot trace instructions, so "
+            f"coverage is unavailable (see docs/roadmap.md)")
+
+    blocks, unresolved, disasm = discover(runner.target, fn)
+
+    executed_lin: set[int] = set()
+    runner.backend.trace_instructions(executed_lin)
+    for case in runner.cases(n, seed):
+        runner.eval(case)
+
+    code_base = runner.target.real_seg(fn.gseg) * 16
+    executed = {lin - code_base for lin in executed_lin}
+    hit = {off for off in blocks if off in executed}
+
+    return Coverage(fn=fn, blocks=blocks, hit=hit, executed=executed,
+                    unresolved=unresolved, cases=n, disasm=disasm)

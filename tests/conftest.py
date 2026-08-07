@@ -21,6 +21,23 @@ The binary holds two functions, both reading and writing DGROUP:
 `div` exists so tests can reach a state the *oracle itself* refuses: shrinking
 b to zero faults the emulated CPU, exactly as SR2's powertrain does when its
 gear ratio is shrunk away.
+
+    0x50  branchy:  mov ax, [0x0010]        ; a           A1 10 00
+                    cmp ax, 100                           3D 64 00
+                    jl  .small                            7C 06
+                    mov word [0x0014], 1    ; big         C7 06 14 00 01 00
+                    ret                                   C3
+          .small:   cmp ax, 50                            3D 32 00
+                    jl  .tiny                             7C 06
+                    mov word [0x0014], 2    ; medium      C7 06 14 00 02 00
+                    ret                                   C3
+          .tiny:    mov word [0x0014], 3    ; unreachable if a >= 50
+                                                          C7 06 14 00 03 00
+                    ret                                   C3
+
+`branchy` has four blocks with a known shape, so coverage can be asserted
+exactly: a generator that only produces `a >= 50` must leave the `.tiny`
+block unreached, and `cov` must name it and its guarding branch.
 """
 
 import shutil
@@ -32,9 +49,23 @@ import pytest
 def _image() -> bytes:
     add = bytes.fromhex("A11000" "03061200" "A31400" "C3")
     div = bytes.fromhex("A11000" "31D2" "F7361200" "A31400" "C3")
-    img = bytearray(0x40)
+    branchy = bytes.fromhex(
+        "A11000"            # 0x50  mov ax, [0x10]
+        "3D6400"            # 0x53  cmp ax, 100
+        "7C07"              # 0x56  jl 0x5f          (0x58 + 7)
+        "C70614000100"      # 0x58  mov word [0x14], 1
+        "C3"                # 0x5e  ret
+        "3D3200"            # 0x5f  cmp ax, 50
+        "7C07"              # 0x62  jl 0x6b          (0x64 + 7)
+        "C70614000200"      # 0x64  mov word [0x14], 2
+        "C3"                # 0x6a  ret
+        "C70614000300"      # 0x6b  mov word [0x14], 3
+        "C3"                # 0x71  ret
+    )
+    img = bytearray(0x80)
     img[0x10:0x10 + len(add)] = add
     img[0x30:0x30 + len(div)] = div
+    img[0x50:0x50 + len(branchy)] = branchy
     return bytes(img)
 
 
@@ -72,7 +103,23 @@ call = "near-cdecl"
 generator = "gen_div.py"
 in = ["a", "b"]
 out = ["sum"]
+
+[fn.branchy]
+addr = "1000:0050"
+call = "near-cdecl"
+generator = "gen_branchy.py"
+in = ["a"]
+out = ["sum"]
 """
+
+GEN_BRANCHY = '''
+"""Generator that never produces `a < 50`, so the third arm of `branchy` is
+unreachable by construction — which is what `cov` has to notice."""
+
+def cases(rng, n):
+    for _ in range(n):
+        yield {"a": rng.randint(50, 200)}
+'''
 
 GEN_DIV = '''
 """Generator for the synthetic divider. `b` is never 0 — the oracle would
@@ -114,6 +161,7 @@ def synthetic_project(tmp_path: Path) -> Path:
     (tmp_path / "oracle.toml").write_text(ORACLE_TOML)
     (tmp_path / "gen_add.py").write_text(GEN_ADD)
     (tmp_path / "gen_div.py").write_text(GEN_DIV)
+    (tmp_path / "gen_branchy.py").write_text(GEN_BRANCHY)
     return tmp_path / "oracle.toml"
 
 

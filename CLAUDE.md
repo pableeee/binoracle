@@ -54,13 +54,15 @@ fixtures the reimplementation is tested against. Start with
   for changes touching runner/abi/state/emit, so run them for real.
 - Python ≥ 3.10 (uses `tomli` fallback below 3.11). Plain stdlib +
   unicorn; don't add dependencies casually.
-- `cov.py` raises on import by design — a typed surface for M4. Implementing
-  it means also flipping its CLI stub in `cli.py` and its roadmap entry.
-- diff/shrink tests use a synthetic project (`tests/conftest.py`: a
-  hand-assembled binary + toml + generator in a tmp dir) and a mock shim
+- diff/shrink/cov tests use a synthetic project (`tests/conftest.py`: a
+  hand-assembled binary + toml + generators in a tmp dir) and a mock shim
   (`tests/shims/adder_shim.py`) with switchable defects. Keep them
   game-data-free so they run everywhere — they are the only end-to-end
-  coverage a contributor without an sr2pc checkout can run.
+  coverage a contributor without an sr2pc checkout can run. The image holds
+  three functions on purpose: `add` (plain), `div` (faults when a shrink
+  candidate zeroes the divisor), `branchy` (a known 5-block CFG so coverage
+  numbers can be asserted exactly). Adding a function means fixing up the
+  offsets *and* the `jl` rel8 displacements.
 - The sr2pc scripts this tool descends from
   (`sr2pc/tools/oracle/{sr2emu,check_powertrain_step}.py`) stay untouched in
   sr2pc until M2's deletion criterion; they are the reference for any parity

@@ -166,16 +166,28 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `shim.py` | drives a port shim (docs/shim-protocol.md) |
 | `diff.py` | oracle vs port over a sweep; `Divergence`, `DiffReport` |
 | `shrink.py` | minimize a divergent case |
-| `cli.py` | `binoracle run/emit/diff/shrink` (+ `cov` stub, M4) |
-| `cov.py` | M4 surface, typed ahead of implementation |
+| `cov.py` | static CFG discovery + sweep coverage |
+| `cli.py` | `binoracle run/emit/diff/shrink/cov` |
+
+## Coverage is backend-specific, deliberately
+
+`cov` asks the execution engine what it did, which no generic protocol can
+abstract. It is therefore an *optional* Backend capability
+(`trace_instructions`); `cov` checks for it and says so when a backend cannot
+answer. A future reference-build backend would report through the same
+`Coverage` shape but source it from gcov, not from CPU hooks.
+
+The static half (`cov.discover`) is a capstone worklist disassembly from the
+entry point — no Ghidra export, so no second source of truth to keep in sync.
+Calls are not followed: a callee is its own function, and sweeping it is a
+separate question (give it its own `[fn.…]` entry). Indirect branches cannot
+be resolved statically, so they are counted and reported rather than dropped
+— the denominator has to be honest or the percentage is worse than useless.
 
 ## Growth axes (in intended order of arrival)
 
-1. **M4 — sweep coverage**: UC_HOOK_BLOCK over the swept function; unhit
-   blocks are the actionable "your generator never exercises this branch"
-   list.
-2. **Second ABI** (Watcom register-calling is the realistic next customer).
-3. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
+1. **Second ABI** (Watcom register-calling is the realistic next customer).
+2. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
    binaries are the obvious candidate, likely arriving together with the
    reference-build backend).
 

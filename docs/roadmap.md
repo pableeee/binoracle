@@ -131,16 +131,38 @@ doing this against a real consumer:
   and gear) that shrink was free to violate. It has one now, so minimal cases
   are states the game could actually be in.
 
-## M4 — Sweep coverage (next)
+## M4 — Sweep coverage ✅ (2026-08-07)
 
-`binoracle cov`: UC_HOOK_BLOCK during the sweep, blocks-hit within the swept
-function; with Ghidra function bounds ingested
-(`ghidra_out/*_functions.json`), the *unhit* block list — each entry is a
-branch the generator never exercises.
+`binoracle cov`: statically discover the function's basic blocks, sweep with
+an instruction trace, report what never ran — and, for each unreached block,
+the branch that guards it.
 
-**Exit criterion:** cov output for the powertrain sweep names the two
-branches its docstring already admits it excludes (automatic gearboxes, the
-pursuit arm) — the tool independently rediscovering documented gaps.
+Two design choices differ from the original sketch, both for correctness:
+
+* **Static CFG from the binary (capstone worklist), not from a Ghidra
+  export.** No second source of truth and no export step. Indirect branches
+  cannot be followed, so they are counted and reported rather than silently
+  dropped — a coverage figure with a quietly wrong denominator is worse than
+  no figure.
+* **`UC_HOOK_CODE`, not `UC_HOOK_BLOCK`.** Unicorn's blocks are its
+  translator's and need not line up with a static CFG's; that mismatch would
+  surface as phantom misses. Every executed instruction address is recorded
+  instead, and a block counts as reached when its leader ran.
+
+**Exit criterion — met, on both functions.** `cov` independently rediscovered
+the gaps the hand-written oracles' docstrings admit, without being told they
+exist:
+
+| Sweep | Coverage | What it named |
+|---|---|---|
+| `powertrain_step` | 72/79 blocks, 236/252 insns | `1001:cdb0 mov ax, [0xa206]` — the **automatic-gearbox** shift point the generator pins out (`auto_flag = 0`); and the `1001:cdd9`–`cdf0` chain writing `0x14b4` / `0x1518`, the **top-gear ceiling** the generator computes in Python instead of letting the binary compute it |
+| `traffic_mover` | 90/99 blocks, 267/295 insns | `1001:d53a`–`d55b`, the **route-end exit** — testing `DS:0x5148`, `DS:0xa100`, `DS:0xb168` and then calling the teardown; exactly the branch the oracle's header says "every generated state keeps the player moving" to avoid |
+
+It also surfaced arms *not* documented anywhere — `1001:cbb3`, `1001:ce3a`
+(`mov [0x9704], 2`) in the powertrain, and `1001:d56b`, `1001:d5c7`,
+`1001:d821` in the mover. Those are the actionable output: each is a branch
+of the real binary that no fixture vector has ever executed, so nothing
+currently proves the port implements it.
 
 ## Beyond (unscheduled, in likely order)
 

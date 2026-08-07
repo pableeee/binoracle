@@ -57,3 +57,20 @@ class Unicorn16Backend:
 
     def call(self, fn: "FnCfg", args: tuple[int, ...] = ()) -> int:
         return self.abi.call(self, fn, args)
+
+    # ---- optional: coverage ------------------------------------------------
+
+    def trace_instructions(self, sink: set[int]) -> None:
+        """Record the linear address of every instruction executed from now on.
+
+        Optional part of the Backend protocol — `cov` checks for it and says
+        so when a backend cannot answer. Per-instruction hooks cost real time
+        (a Python call per instruction), which is why tracing is opt-in rather
+        than always on.
+        """
+        from unicorn import UC_HOOK_CODE
+
+        def hook(uc, address, size, user_data):
+            sink.add(address)
+
+        self._trace = self.uc.hook_add(UC_HOOK_CODE, hook)
