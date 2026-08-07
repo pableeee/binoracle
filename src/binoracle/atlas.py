@@ -652,16 +652,55 @@ def code_likeness(target, lo: int, hi: int, samples: int = 8) -> float:
     return hits / tried if tried else 0.0
 
 
-def classify(fn: Function, buckets: dict[int, str]) -> str:
+#: Buckets whose policy is "the host language replaces this wholesale", so a
+#: function in one is not port surface and sits outside the ported denominator.
+NOT_PORT_SURFACE = ("runtime", "platform")
+
+
+def classify(fn: Function, buckets: dict[int, str],
+             fn_buckets: dict[tuple[int, int], str] | None = None) -> str:
     """Give every function an explicit disposition.
 
     Behaviour wins over location: a routine that asks DOS or the BIOS for
     something is platform glue whatever chunk it sits in, because the port
     replaces it wholesale rather than reproducing it.
+
+    A per-function override beats the segment, because some segments are
+    genuinely mixed. SR2's `2a21` is labelled "library/runtime" and contains
+    the sprite decoder, the asset loaders and a 605-instruction scene
+    controller — real port surface that whole-segment classification cannot
+    describe. An explicit override is the only honest way to say so, and it
+    beats even the interrupt rule: a routine can issue an interrupt and still
+    be something the port reimplements around.
     """
+    if fn_buckets:
+        override = fn_buckets.get((fn.seg, fn.off))
+        if override:
+            return override
     if fn.interrupts:
         return "platform"
     return buckets.get(fn.seg, "unclassified")
+
+
+def contradictions(functions) -> list:
+    """Functions the port has reimplemented while sitting in a bucket that
+    says the port replaces them wholesale.
+
+    Both facts are independently derived — the bucket from configuration, the
+    port citation by scraping the port's own source — and they cannot both be
+    true. A function cannot be "replaced by the host's standard library" and
+    also be reimplemented citing its address.
+
+    Reported rather than resolved, because the tool cannot know which side is
+    wrong: the segment may be mixed (the usual case), or the port may be
+    reimplementing something it should be calling its own runtime for. Both
+    happen, and the difference is a judgement about the port.
+    """
+    return sorted(
+        (f for f in functions
+         if f.bucket in NOT_PORT_SURFACE and getattr(f, "rung", 0) >= 2),
+        key=lambda f: -f.insns,
+    )
 
 
 def _provisional(run: Run, functions: dict[FnKey, Function],
@@ -724,6 +763,7 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
     target = cfg.load_target()
     seeds, names = _load_seeds(seeds_path)
     buckets = dict(getattr(cfg, "map_buckets", {}) or {})
+    fn_buckets = dict(getattr(cfg, "map_fn_buckets", {}) or {})
     labels = dict(getattr(cfg, "map_labels", {}) or {})
 
     functions = discover(cfg, target, seeds, names)
@@ -781,7 +821,7 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
     oracled = {(f.gseg - cfg.target.layout.ghidra_base, f.off)
                for f in cfg.fns.values()}
     for fn in functions.values():
-        fn.bucket = classify(fn, buckets)
+        fn.bucket = classify(fn, buckets, fn_buckets)
         fn.ported = fn.key in ported
         fn.oracled = fn.key in oracled
 
@@ -807,7 +847,7 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                     for i in range(len(claimed) - 1)
                     if claimed[i + 1][0] > claimed[i][1]]
         for fn in functions.values():
-            fn.bucket = classify(fn, buckets)
+            fn.bucket = classify(fn, buckets, fn_buckets)
             fn.ported = fn.key in ported
             fn.oracled = fn.key in oracled
 

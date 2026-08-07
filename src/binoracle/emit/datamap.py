@@ -82,6 +82,33 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
                    f"{BUCKET_POLICY.get(bucket, '—')} |")
     out.append("")
 
+    # --- contradictions ----------------------------------------------------
+    # Two independently-derived facts that cannot both be true. Printed rather
+    # than resolved: the tool cannot know which side is wrong (B8).
+    from ..atlas import contradictions
+    clash = contradictions(fns.values())
+    if clash:
+        out += [
+            f"**{len(clash)} function(s) are ported but bucketed as "
+            "not-port-surface.** The bucket says the host language replaces "
+            "them wholesale;",
+            "the port's own source cites their address, which means it "
+            "reimplemented them. Both cannot be true, and which one is wrong "
+            "is a judgement",
+            "about the port, so it is reported rather than guessed. The usual "
+            "cause is a *mixed* segment: fix it with a `[map.function.\"<seg>:"
+            "<off>\"]`",
+            "override. These sit outside the ported denominator today, so the "
+            "progress figure understates itself by exactly this much.",
+            "",
+            "| Function | Address | Bucket | Instructions |",
+            "|---|---|---|---|",
+        ]
+        for f in clash:
+            out.append(f"| `{f.label}` | `{f.ghidra}` | {f.bucket} | "
+                       f"{f.insns} |")
+        out.append("")
+
     # --- per chunk ---------------------------------------------------------
     by_seg: Counter = Counter(f.seg for f in fns.values())
     out += ["## Code chunks", "",

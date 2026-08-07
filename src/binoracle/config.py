@@ -117,6 +117,9 @@ class Config:
     map_ported: Path | None = None
     map_labels: dict[int, str] = field(default_factory=dict)
     map_buckets: dict[int, str] = field(default_factory=dict)
+    #: Per-function bucket overrides, {(seg, off): bucket}. A segment's
+    #: bucket is only a default; mixed segments need this.
+    map_fn_buckets: dict[tuple[int, int], str] = field(default_factory=dict)
 
     # ---- factories ---------------------------------------------------------
 
@@ -309,6 +312,17 @@ def load(path: str | Path) -> Config:
         labels[seg] = spec.get("label", "")
         buckets[seg] = spec.get("bucket", "unclassified")
 
+    # Per-function bucket overrides, keyed "<gseg>:<off>" as the map prints
+    # them. A segment's bucket is a default, and some segments are genuinely
+    # mixed — SR2's 2a21 is labelled "library/runtime" and holds the sprite
+    # decoder, the asset loaders and a 605-instruction scene controller.
+    # Whole-segment classification cannot describe that; this can.
+    fn_buckets: dict[tuple[int, int], str] = {}
+    for key, bucket in m.get("function", {}).items():
+        gseg_text, _, off_text = key.partition(":")
+        fn_buckets[(int(gseg_text, 16) - layout.ghidra_base,
+                    int(off_text, 16))] = bucket
+
     return Config(root=root, target=target, regions=regions,
                   structs=structs, words=words, fns=fns, tolerance=tolerance,
                   map_seeds=_resolve(root, m["seeds"]) if "seeds" in m else None,
@@ -316,4 +330,5 @@ def load(path: str | Path) -> Config:
                   map_out=_resolve(root, m["out"]) if "out" in m else None,
                   map_init=list(m.get("init", [])),
                   map_ported=_resolve(root, m["ported"]) if "ported" in m else None,
-                  map_labels=labels, map_buckets=buckets)
+                  map_labels=labels, map_buckets=buckets,
+                  map_fn_buckets=fn_buckets)
