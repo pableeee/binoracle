@@ -123,6 +123,7 @@ def apply(mem, case):                       # optional; default is 1:1 pokes
 binoracle run  powertrain_step -n 240 --seed 42          # sweep + summary
 binoracle emit powertrain_step --format rust -o fx.rs    # fixture for your port's tests
 binoracle emit powertrain_step --format jsonl -o fx.jsonl
+binoracle emit author_mode8_strip --indent 0 -o fx.rs        # module-level const
 ```
 
 The emitted Rust is a plain const table your test iterates over:

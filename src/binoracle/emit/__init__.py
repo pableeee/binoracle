@@ -12,8 +12,8 @@ from ..config import FnCfg
 from . import rust
 
 
-def emit(fx: Fixture, fn: FnCfg, fmt: str) -> str:
+def emit(fx: Fixture, fn: FnCfg, fmt: str, indent: str = "    ") -> str:
     if fmt == "rust":
-        return rust.emit(fx, fn)
+        return rust.emit(fx, fn, indent=indent)
     raise ValueError(f"unknown emit format {fmt!r} (have: rust; "
                      f"'jsonl' is Fixture.save())")

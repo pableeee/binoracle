@@ -5,6 +5,14 @@ existing `for &(i, want) in VECTORS`-style tests keep working unchanged. The
 provenance banner differs by design — it now names binoracle — which is why
 golden comparisons anchor at the `const` line (see tests/test_golden_sr2pc.py).
 
+**Array-valued columns take a different shape**, and only they do. A column
+declared `u16[370]` cannot live in the flat `[T; ncols]` array above — its
+element is not a `T`. When any column is an array the row becomes a *tuple
+of per-column types* instead, `([u16; 370], [u16; 370])`, with the `in :` /
+`out:` header lines saying where the boundary falls. A fixture whose columns
+are all scalars is emitted exactly as before, so nothing already committed
+can move (B1).
+
 Column headers use *labels* (the last dot-segment of a name): the fixture
 knows `powertrain.speed`, the emitted comment says `speed`, matching both the
 old scripts and how the Rust side talks about the columns.
@@ -48,6 +56,45 @@ def _lit(value, elem: str) -> str:
     return f"{ty}::from_bits(0x{bits:0{width}x})"
 
 
+def _vis(fn: FnCfg) -> str:
+    return f"{fn.rust_vis} " if fn.rust_vis else ""
+
+
+def _cell(value, elem: str) -> str:
+    """One column's value: a scalar literal, or a nested Rust array."""
+    if isinstance(value, list):
+        return "[" + ", ".join(_cell(v, elem) for v in value) + "]"
+    return _lit(value, elem)
+
+
+def _col_type(value, elem: str) -> str:
+    """The Rust type of a column, from the shape of its first row's value."""
+    if isinstance(value, list):
+        return f"[{_col_type(value[0], elem)}; {len(value)}]"
+    return elem
+
+
+def _emit_tuples(fx: Fixture, fn: FnCfg, indent: str, header: list[str]) -> str:
+    """The array-column shape: one tuple element per column, typed."""
+    cols = list(fx.in_cols) + list(fx.out_cols)
+    first = fx.rows[0]
+    value_of = lambda row, c: (row[0][c] if c in row[0] else row[1][c])
+    types = ", ".join(_col_type(value_of(first, c), fn.rust_elem) for c in cols)
+    # A one-column row is a 1-tuple, which Rust spells with a trailing comma.
+    if len(cols) == 1:
+        types += ","
+    lines = header + [
+        f"{indent}{_vis(fn)}const {fn.rust_const}: &[({types})] = &[",
+    ]
+    for row in fx.rows:
+        cells = ", ".join(_cell(value_of(row, c), fn.rust_elem) for c in cols)
+        if len(cols) == 1:
+            cells += ","
+        lines.append(f"{indent}{indent}({cells}),")
+    lines.append(f"{indent}];")
+    return "\n".join(lines) + "\n"
+
+
 def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
     meta = fx.meta
     banner = fn.banner or f"the real {meta.get('ghidra', fn.ghidra_name)} running under Unicorn."
@@ -59,7 +106,14 @@ def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
         f"{indent}// Ground truth: {banner}",
         f"{indent}// in : " + ", ".join(_label(c) for c in in_cols),
         f"{indent}// out: " + ", ".join(_label(c) for c in out_cols),
-        f"{indent}const {fn.rust_const}: "
+    ]
+    if fx.rows and any(isinstance(v, list)
+                       for row in (fx.rows[0],) for v in (*row[0].values(),
+                                                          *row[1].values())):
+        return _emit_tuples(fx, fn, indent, lines)
+
+    lines += [
+        f"{indent}{_vis(fn)}const {fn.rust_const}: "
         f"&[([{fn.rust_elem}; {len(in_cols)}], "
         f"[{fn.rust_elem}; {len(out_cols)}])] = &[",
     ]

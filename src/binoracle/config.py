@@ -57,6 +57,10 @@ class FnCfg:
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
     rust_elem: str = "i32"       # element type of the emitted arrays
+    #: Visibility prefix on the emitted `const` ("pub(super)", "pub(crate)").
+    #: Fixtures usually land in a module of their own, and a hand-added
+    #: keyword would be a hand-edit to a file whose banner says not to.
+    rust_vis: str = ""
     banner: str | None = None    # emitted "Ground truth:" line override
 
     @property
@@ -219,6 +223,7 @@ def load(path: str | Path) -> Config:
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
             rust_elem=emit.get("rust_elem", "i32"),
+            rust_vis=emit.get("rust_vis", ""),
             banner=emit.get("banner"),
         )
 

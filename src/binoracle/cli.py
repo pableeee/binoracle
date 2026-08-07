@@ -171,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     _add_common(p_emit)
     p_emit.add_argument("--format", choices=["rust", "jsonl"], default="rust")
     p_emit.add_argument("-o", "--out", help="output file (default stdout)")
+    p_emit.add_argument("--indent", type=int, default=4,
+                        help="leading spaces per level in the rendered fixture "
+                             "(0 for a module-level const; default 4)")
     _add_abi_check(p_emit)
 
     p_diff = sub.add_parser("diff", help="compare the oracle against a live port")
@@ -318,7 +321,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             fx.save("/dev/stdout")
     else:
-        text = emit.emit(fx, cfg.fn(args.fn), args.format)
+        text = emit.emit(fx, cfg.fn(args.fn), args.format,
+                         indent=" " * args.indent)
         if args.out:
             with open(args.out, "w") as f:
                 f.write(text)
