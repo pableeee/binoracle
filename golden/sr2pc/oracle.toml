@@ -98,6 +98,10 @@ gate = "ds:0x47a4:u16"     # the gate flag
 # in one write; only every 0x12th byte is ever read.
 slots = "ds:0xab89:u8[378]"
 
+# --- the garage's part lists (FUN_1001_715a and friends) ---
+spares = "ds:0xaa0a:u16"       # head of the loose-spares list
+active_car = "ds:0xaa02:u16"   # pointer to the active car; its value is at +0
+
 # --- road projector camera (FUN_1dcb_062c and friends) ---
 a566 = "ds:0xa566:u16"     # camera height
 "9a56" = "ds:0x9a56:i16"   # horizon offset
@@ -258,6 +262,44 @@ out = ["mode8.strip", "mode8.strip_rev"]
 rust_const = "STRIP_VECTORS"
 rust_elem = "u16"
 rust_vis = "pub(super)"     # lands in sr2pc's cruise/course/vectors.rs
+
+# Scratch layout for `fit_part`, which takes near pointers rather than reading
+# fixed globals: a car struct, a slot word and three part nodes, laid out at
+# 0xc000 — above the highest global the atlas has observed (ds:bc4c) and below
+# the stack. Real part nodes are heap-allocated and have no fixed address, so
+# any disjoint layout is as faithful as any other. Offsets within a node are
+# the binary's: value at +0, next at +6.
+[struct.fit]
+base = "ds:0xc000"
+
+[struct.fit.fields]
+car_value = "0x0000:i16"    # ds:0xc000 — the car's value word
+slot = "0x0020:u16"         # ds:0xc020 — what `&slot` points at
+old_value = "0x0030:i16"    # ds:0xc030 — the fitted part being displaced
+old_next = "0x0036:u16"
+new_value = "0x0040:i16"    # ds:0xc040 — the part being fitted
+new_next = "0x0046:u16"
+spare_value = "0x0050:i16"  # ds:0xc050 — a node already on the spares list
+spare_next = "0x0056:u16"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_715a — `fit_part`. A *far* routine taking two near pointers,
+# `fit_part(newPart, &slot)`. Five callers; 26 instructions; one branch.
+[fn.fit_part]
+addr = "1001:715a"
+call = "far-cdecl"
+generator = "generators/fit_part.py"
+args = ["new_part", "slot_ptr"]
+in = ["occupied", "has_spares", "car", "old", "new", "new_part", "slot_ptr"]
+out = [
+    "fit.car_value", "fit.slot", "spares",
+    "fit.old_next", "fit.new_next",
+]
+
+[fn.fit_part.emit]
+rust_const = "FIT_PART_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # FUN_1001_975e — `career_eligibility`, the gate over DS:0x479c..0x47a6.
