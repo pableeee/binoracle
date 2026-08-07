@@ -180,7 +180,7 @@ call = "far-cdecl"
 generator = "generators/rpm_to_speed.py"
 args = ["mph"]              # passed on the stack, not written to memory
 in = ["mph", "cpu_class"]
-out = ["ax"]                # the reserved name for the return value
+out = ["ax:i16"]            # the reserved return column, read signed
 
 [fn.rpm_to_speed.emit]
 rust_const = "CRAWL_CURVE"
@@ -196,7 +196,7 @@ call = "far-cdecl"
 generator = "generators/projector.py"
 args = ["z", "world", "bend"]
 in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
-out = ["ax"]
+out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_x.emit]
 rust_const = "PROJ_X_VECTORS"
@@ -211,7 +211,7 @@ call = "far-cdecl"
 generator = "generators/projector.py"
 args = ["z", "world", "bend"]
 in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
-out = ["ax"]
+out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_y.emit]
 rust_const = "PROJ_Y_VECTORS"
@@ -226,7 +226,7 @@ call = "far-cdecl"
 generator = "generators/projector.py"
 args = ["z", "world", "bend"]
 in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
-out = ["ax"]
+out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_x_back.emit]
 rust_const = "PROJ_X_BACK_VECTORS"
@@ -241,7 +241,7 @@ call = "far-cdecl"
 generator = "generators/projector.py"
 args = ["z", "world", "bend"]
 in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
-out = ["ax"]
+out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_y_back.emit]
 rust_const = "PROJ_Y_BACK_VECTORS"
@@ -310,7 +310,7 @@ addr = "1001:975e"
 call = "near-cdecl"
 generator = "generators/career_eligibility.py"
 in = ["live", "a", "b", "gate", "races"]
-out = ["ax"]
+out = ["ax:i16"]            # a reason code 0..6
 
 [fn.career_eligibility.emit]
 rust_const = "ELIGIBILITY_VECTORS"

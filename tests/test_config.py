@@ -92,3 +92,36 @@ def test_env_expansion(tmp_path, monkeypatch):
         SAMPLE.replace('image = "game.exe"', 'image = "$GAME_DIR/game.exe"'))
     cfg = config.load(tmp_path / "oracle.toml")
     assert cfg.target.image == tmp_path / "elsewhere" / "game.exe"
+
+
+AX_SAMPLE = SAMPLE + """
+[fn.signed]
+addr = "1001:0100"
+out = ["ax:i16", "pt.speed"]
+"""
+
+BAD_OUT_SAMPLE = SAMPLE + """
+[fn.bad]
+addr = "1001:0200"
+out = ["pt.speed:i16"]
+"""
+
+
+def test_ax_takes_a_declared_view(tmp_path):
+    (tmp_path / "oracle.toml").write_text(AX_SAMPLE)
+    cfg = config.load(tmp_path / "oracle.toml")
+    fn = cfg.fn("signed")
+    assert fn.out == ["ax", "pt.speed"], "the column keeps its plain name"
+    assert fn.ax_type == "i16"
+    # Undeclared stays the raw unsigned register read, so nothing already
+    # emitted can move.
+    assert cfg.fn("step").ax_type == "u16"
+
+
+def test_only_ax_takes_a_type_in_out(tmp_path):
+    """Every other output is a declared variable and carries its own view;
+    accepting a second spelling would let the two disagree silently. Refused
+    at load, so the file is wrong rather than one command being wrong."""
+    (tmp_path / "oracle.toml").write_text(BAD_OUT_SAMPLE)
+    with pytest.raises(ValueError, match="only the reserved `ax` column"):
+        config.load(tmp_path / "oracle.toml")

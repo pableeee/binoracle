@@ -64,6 +64,12 @@ class FnCfg:
     #: inferred from the value: a generator yielding `1` for a float argument
     #: would otherwise silently switch conventions mid-sweep.
     arg_types: tuple[str, ...] = ()
+    #: How to read the accumulator for the reserved `ax` output column,
+    #: declared as `out = ["ax:i16"]`. The register is raw bits; whether they
+    #: mean -1 or 65535 is a fact about the routine that only its author
+    #: knows. Defaults to the unsigned register read, so an undeclared `ax`
+    #: behaves exactly as it always did.
+    ax_type: str = "u16"
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
     rust_elem: str = "i32"       # element type of the emitted arrays
@@ -247,6 +253,21 @@ def load(path: str | Path) -> Config:
     for name, f_ in doc.get("fn", {}).items():
         gseg, off = _parse_addr(f_["addr"], flat=flat)
         emit = f_.get("emit", {})
+        # `out = ["ax:i16"]` -> column "ax", read as i16. Only `ax` takes a
+        # type here; every other output is a declared variable that carries
+        # its own.
+        out_cols, ax_type = [], "u16"
+        for col in f_.get("out", []):
+            head, sep, ty = col.partition(":")
+            if head == "ax" and sep:
+                ax_type = ty
+                col = "ax"
+            elif sep:
+                raise ValueError(
+                    f"[fn.{name}] out = {col!r}: only the reserved `ax` column "
+                    f"takes a type here — {head!r} is a declared variable and "
+                    f"carries its own (see docs/config-reference.md)")
+            out_cols.append(col)
         fns[name] = FnCfg(
             name=name,
             gseg=gseg,
@@ -257,7 +278,8 @@ def load(path: str | Path) -> Config:
             arg_names=tuple(f_.get("args", [])),
             ret=f_.get("ret", "int"),
             arg_types=tuple(f_.get("argtypes", [])),
-            out=list(f_.get("out", [])),
+            out=out_cols,
+            ax_type=ax_type,
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
             rust_elem=emit.get("rust_elem", "i32"),

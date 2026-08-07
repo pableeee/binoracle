@@ -128,7 +128,7 @@ where the port has one.
 | `call` | no | `"near-cdecl"`, or `"cdecl32"` when flat | `"near-cdecl"`, `"far-cdecl"`, `"cdecl32"` (arguments on the stack), `"watcall32"` (Watcom register calling: EAX, EDX, EBX, ECX, then the stack). Resolved **per function**, so one config may mix families. |
 | `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
 | `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
-| `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the raw return value. |
+| `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the return value, and takes a view: `"ax:i16"` reads the accumulator signed, `"ax"` alone leaves it as the raw unsigned register. Only `ax` takes a type here — every other output is a declared variable and carries its own, and a second spelling could disagree with it. |
 | `ret` | no | `"int"` | How to decode the return value: `"int"` (the accumulator) or `"f32"`/`"f64"` (the x87 stack). |
 | `argtypes` | no | all `"int"` | Parallel to `args`. `"f32"`/`"f64"` entries are passed on the x87 stack, where Watcom puts floats and where a float-taking routine looks. Declared, never inferred from the value. |
 | `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |

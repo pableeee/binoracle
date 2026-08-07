@@ -83,21 +83,29 @@ tables. The values are not in doubt; only the packaging.
 as one table with a discriminator column — or a decision that restructuring
 the consumer is the right answer and this is not a gap at all.
 
-### G-ax — The return value has no declared signedness — open
+### G-ax — The return value has no declared signedness — ✅ closed (2026-08-07)
 
-`out = ["ax"]` records the raw unsigned word. Every consumer so far has had
-to re-apply a sign conversion by hand, which is precisely the trap declared
-signedness closed for *state* (`i16` reads sign-extend). The projectors
-return signed screen coordinates; the crawl curve does not.
+`out = ["ax"]` recorded the raw unsigned word. Every consumer re-applied a
+sign conversion by hand, which is precisely the trap declared signedness
+closed for *state* (`i16` reads sign-extend). The projectors return signed
+screen coordinates; the crawl curve does not.
 
-**What would close it:** `out = ["ax:i16"]`, or an `ret` type on `[fn.*]`.
-Until then a consumer signing the value itself is doing the tool's job.
+It had started to cost something measurable: sr2pc's shim carried an `ax()`
+helper whose only job was to fold the port's `i16` back through `u16` before
+answering, so that a projector aimed left of screen was not reported as a
+divergence at every negative X. That is the tool's conversion, written out
+by hand, in a consumer.
 
-Now costing something measurable: sr2pc's shim carries an `ax()` helper whose
-only job is to fold the port's `i16` back through `u16` before answering, so
-that a projector aimed left of screen is not reported as a divergence at
-every negative X. That is the tool's conversion, written out by hand, in a
-consumer — the exact shape the gap predicted.
+**Closed by `out = ["ax:i16"]`.** The column keeps its plain name; the view
+is applied where the accumulator is read. An undeclared `ax` still means the
+raw unsigned register, so nothing already emitted moves — verified against
+sr2pc's committed `CRAWL_CURVE`, which is byte-identical after the change.
+A float return (`ret = "f32"/"f64"`) passes through untouched: it is decoded
+off the x87 stack by the ABI and is not an accumulator at all.
+
+Only `ax` takes a type in `out`. Every other column is a declared variable
+that already carries its own view, and allowing a second spelling would let
+the two disagree silently.
 
 ### G-esseg — Writes through a segment register are attributed to DGROUP — open
 

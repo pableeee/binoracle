@@ -28,7 +28,7 @@ from typing import Any
 from . import backends
 from .config import Config, FnCfg
 from .fixture import FORMAT_VERSION, Fixture, image_sha256
-from .state import StateMap
+from .state import StateMap, parse_type
 
 
 class RegionView:
@@ -163,8 +163,30 @@ class Runner:
                     self.mem.set(name, value)
         result = self.backend.call(self.fn, args)
         self.evaluations += 1
-        return {name: (result if name == "ax" else self.state.read(self.backend, name))
+        return {name: (self._ax(result) if name == "ax"
+                       else self.state.read(self.backend, name))
                 for name in self.fn.out}
+
+    def _ax(self, raw: int) -> int:
+        """The accumulator, under the view `[fn.*] out` declared for it.
+
+        The backend hands back raw register bits. Whether they mean -1 or
+        65535 is a property of the routine, and until it could be declared
+        every consumer re-applied the conversion by hand — the trap declared
+        signedness closed for state years earlier.
+
+        A float return is already decoded by the ABI off the x87 stack and is
+        not an accumulator at all, so `ret = "f32"/"f64"` passes straight
+        through — masking a Python float would be nonsense, loudly.
+        """
+        if self.fn.ret != "int":
+            return raw
+        ty = parse_type(self.fn.ax_type)
+        bits = ty.elem_size * 8
+        raw &= (1 << bits) - 1
+        if ty.signed and raw >= 1 << (bits - 1):
+            raw -= 1 << bits
+        return raw
 
     def cases(self, n: int, seed: int):
         """The generator's cases, drawn lazily (see RNG discipline, B2).
