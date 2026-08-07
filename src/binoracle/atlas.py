@@ -41,8 +41,23 @@ from pathlib import Path
 from .config import Config
 from .target import cs_mode as _cs_mode
 
-# `lcall 0x1dcb:0x4322` — capstone renders far targets in the operand text.
-_FAR = re.compile(r"0x([0-9a-f]+)\s*:\s*0x([0-9a-f]+)")
+def far_target(ins) -> tuple[int, int] | None:
+    """`(segment, offset)` of a direct far branch, or None.
+
+    Read from capstone's *structured* operands — a `ptr16:16` branch carries
+    two immediates, segment first — never from the rendered text. The text
+    form cost real damage: the original pattern expected `0x1dcb:0x4322`
+    while capstone writes `0x1dcb, 0x4322`, so it matched nothing, every
+    inter-segment call in a large-model program was silently counted
+    unfollowable, and the resulting call graph had *no* cross-segment edges
+    at all. The operand list cannot drift the way a rendering can.
+    """
+    from capstone.x86 import X86_OP_IMM
+
+    ops = ins.operands
+    if len(ops) == 2 and all(op.type == X86_OP_IMM for op in ops):
+        return (ops[0].imm & 0xFFFF, ops[1].imm & 0xFFFF)
+    return None
 _FUN = re.compile(r"FUN_([0-9a-f]{4})_([0-9a-f]{4})")
 # A symbol-registry row: | `FUN_1001_cb98` | `powertrain_step` | …
 _NAMED = re.compile(r"`FUN_([0-9a-f]{4})_([0-9a-f]{4})`\s*\|\s*`([a-z0-9_]+)`",
@@ -248,6 +263,19 @@ def discover(cfg: Config, target, seeds: set[FnKey],
     md.detail = True
     image = target.lm
 
+    # One spelling per address. A real-mode address has many segment:offset
+    # forms — SR2 reaches its main code segment as both 0 and 1, sixteen bytes
+    # apart — so the same function found two ways would otherwise become two
+    # functions, in two "chunks", double-counted in every total. First
+    # spelling wins, and seeds are registered first (sorted, so the choice is
+    # deterministic — B2) which keeps a project's own notation authoritative.
+    spelling: dict[int, FnKey] = {}
+
+    def canonical(key: FnKey) -> FnKey:
+        return spelling.setdefault(key[0] * 16 + key[1], key)
+
+    seeds = {canonical(k) for k in sorted(seeds)}
+
     functions: dict[FnKey, Function] = {}
     callers_of: dict[FnKey, set[FnKey]] = {}
     queued: set[FnKey] = set(seeds)
@@ -286,13 +314,13 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                             fn.writes.add(slot)
 
                 if CS_GRP_CALL in groups:
-                    far = _FAR.search(ins.op_str)
+                    far = far_target(ins)
                     target_fn: FnKey | None = None
-                    if mnemonic == "lcall" and far:
-                        target_fn = (int(far.group(1), 16), int(far.group(2), 16))
+                    if far is not None:
+                        target_fn = canonical(far)
                     elif (mnemonic == "call" and ins.operands
                             and ins.operands[0].type == X86_OP_IMM):
-                        target_fn = (seg, ins.operands[0].imm)
+                        target_fn = canonical((seg, ins.operands[0].imm))
                     else:
                         fn.indirect_calls += 1
                     # A far call whose operand bytes are really data yields a
@@ -315,8 +343,11 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                 if mnemonic in ("ret", "retf", "iret", "iretd"):
                     break
                 if CS_GRP_JUMP in groups:
+                    # A *far* jump leaves this function for another segment;
+                    # its target is not an offset in the current one, so it
+                    # must not join the local worklist.
                     if (ins.operands and ins.operands[0].type == X86_OP_IMM
-                            and not _FAR.search(ins.op_str)):
+                            and far_target(ins) is None):
                         local.append(ins.operands[0].imm)
                     if mnemonic in ("jmp", "ljmp"):
                         break

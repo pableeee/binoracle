@@ -44,6 +44,11 @@ fixtures the reimplementation is tested against. Start with
   about purpose hardens into a wrong assumption exactly the way an invented
   symbol name does. Curated names live in the consuming project and are read
   back in; generated files carry a do-not-hand-edit banner.
+- **B10 — Parse structure, never rendering.** A disassembler's text output
+  is a rendering choice; its operand list is the data. `atlas.far_target`
+  reads capstone's structured operands because the text form silently cost
+  every cross-segment call edge in SR2 (gaps.md D1). Any parse of rendered
+  text needs a test that fails when the rendering changes.
 - **B7 — Docs move in the same commit.** Schema changes update
   `docs/config-reference.md`; generator-contract changes update
   `docs/generators.md`; milestone movement updates `docs/roadmap.md` and the

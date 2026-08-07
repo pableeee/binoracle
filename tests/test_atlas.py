@@ -62,7 +62,7 @@ def test_records_what_each_function_touches(built):
 
 def test_claimed_bytes_and_gaps(built):
     """Byte accounting is the honest denominator: the file size is a fact."""
-    assert built.image_size == 0x90
+    assert built.image_size == 0xB0
     assert built.claimed_bytes > 0
     # `add` ends at 0x1b and `caller` starts at 0x20, so there is a gap.
     assert any(lo <= 0x1b and hi >= 0x20 for lo, hi in built.gaps)
@@ -201,3 +201,56 @@ def test_mined_candidates_are_validated(synthetic_project, mining_seeds):
     # decode, so it must be rejected.
     assert not atlas.plausible_code(target, 0, len(target.lm) - 2, {0})
     assert atlas.plausible_code(target, 0, 0x40, {0})
+
+
+# --- far calls and address canonicalisation ---------------------------------
+
+FARCALLER, FARCALLEE = (0, 0x90), (0x0A, 0x0000)
+
+
+def test_direct_far_calls_are_followed(synthetic_project, tmp_path):
+    """A far call crosses segments and is spelled `seg:off` in two immediates.
+
+    Regression: the original code matched capstone's *rendered text* against a
+    colon-separated pattern, but capstone writes `0x000a, 0x0000`. Nothing
+    matched, so in a large-model program — where every inter-segment call is
+    a direct far call — the call graph had no cross-segment edges at all.
+    """
+    seeds = tmp_path / "far_seeds.md"
+    seeds.write_text("`FUN_1000_0090` | `farcaller`\n")
+    built = atlas.build(config.load(synthetic_project), seeds, mine=False)
+
+    assert FARCALLEE in built.functions, "the far callee must be discovered"
+    assert built.functions[FARCALLEE].callers == {FARCALLER}
+    # …and the edge crosses a segment boundary, which is the whole point.
+    assert FARCALLEE[0] != FARCALLER[0]
+
+
+def test_far_target_read_from_operands_not_text():
+    """The parse must come from capstone's structured operands."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    ins = next(iter(md.disasm(bytes.fromhex("9A00000A00"), 0)))
+    assert ins.mnemonic == "lcall"
+    assert "," in ins.op_str and ":" not in ins.op_str   # the text trap
+    assert atlas.far_target(ins) == (0x0A, 0x0000)
+
+
+def test_one_spelling_per_address(synthetic_project, tmp_path):
+    """The callee is reachable as 0x000a:0x0000 and as segment 0 offset 0xa0.
+
+    Both name the same bytes, so the atlas must record one function, not two
+    — otherwise every total double-counts and the code appears in two chunks.
+    """
+    seeds = tmp_path / "both_seeds.md"
+    seeds.write_text("`FUN_1000_0090` | `farcaller`\n"
+                     "`FUN_1000_00a0` | `callee_as_segment_zero`\n")
+    built = atlas.build(config.load(synthetic_project), seeds, mine=False)
+
+    linear = [k[0] * 16 + k[1] for k in built.functions]
+    assert len(linear) == len(set(linear)), "an address must have one spelling"
+    # The seeded spelling wins, because a project's own notation is authority.
+    assert (0, 0xA0) in built.functions
+    assert FARCALLEE not in built.functions
+    assert built.functions[(0, 0xA0)].callers == {FARCALLER}

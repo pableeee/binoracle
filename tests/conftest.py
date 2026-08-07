@@ -39,6 +39,9 @@ gear ratio is shrunk away.
 by nothing, so it is invisible to call-graph discovery and findable only by
 mining unclaimed regions.
 
+`farcaller` at 0x90 far-calls `farcallee` at linear 0xa0, spelled
+`0x000a:0x0000` — the same bytes are also reachable as segment 0 offset
+0xa0, which is what makes address canonicalisation testable.
 `argsum` at 0x74 takes two call arguments; `branchy` has four blocks with a known shape, so coverage can be asserted
 exactly: a generator that only produces `a >= 50` must leave the `.tiny`
 block unreached, and `cov` must name it and its guarding branch.
@@ -76,7 +79,15 @@ def _image() -> bytes:
     # Takes its inputs as call arguments rather than from globals — the shape
     # most real routines have.
     argsum = bytes.fromhex("55" "8BEC" "8B4604" "034606" "A31400" "5D" "C3")
-    img = bytearray(0x90)
+    # 0x90  farcaller: lcall 0x000a:0x0000 (linear 0xa0); ret
+    # 0xa0  farcallee: push bp; mov bp,sp; pop bp; retf
+    # A *far* call — the shape every inter-segment call takes in a
+    # large-model DOS program, and the one the atlas once could not follow.
+    farcaller = bytes.fromhex("9A" "0000" "0A00" "C3")
+    farcallee = bytes.fromhex("55" "8BEC" "5D" "CB")
+    img = bytearray(0xB0)
+    img[0x90:0x90 + len(farcaller)] = farcaller
+    img[0xa0:0xa0 + len(farcallee)] = farcallee
     img[0x74:0x74 + len(argsum)] = argsum
     img[0x40:0x40 + len(orphan)] = orphan
     img[0x10:0x10 + len(add)] = add

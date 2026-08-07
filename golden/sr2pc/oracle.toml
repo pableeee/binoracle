@@ -208,6 +208,31 @@ bucket = "runtime"
 label = "the drive-in heads-up race"
 bucket = "simulation"
 
+# Segments 1000 and 1001 are two views of the *same* 64 KB of game logic,
+# sixteen bytes apart: SR2 far-calls into it as `0` in some places and `1` in
+# others, so a function's chunk is whichever spelling first reached it.
+# Same code, same policy — the atlas canonicalises addresses so nothing is
+# counted twice, but both labels must exist or half the chunk looks unowned.
+[map.segment.1000]
+label = "game logic (reached as segment 0 — same region as 1001)"
+bucket = "simulation"
+
+# Found by following far calls once they worked (2026-08-07). Identified from
+# hardware evidence, not from a name: it is the only chunk touching ports
+# 0x61 / 0x42 / 0x43 — the PC-speaker gate and PIT channel 2 — and it holds
+# the AdLib base port 0x388 as an immediate. sr2pc replaced this wholesale
+# with the sr2-audio crate, so it is `platform`, not code to be swept.
+[map.segment.3c57]
+label = "sound driver — AdLib/OPL2 and PC speaker"
+bucket = "platform"
+
+# Uses PIT channel 0 (ports 0x40 / 0x43) — the system-tick side of the same
+# sound driver. Kept separate from 3c57 because it is a separate segment, and
+# its exact role (music tick handler) is inferred, not established.
+[map.segment.3f1b]
+label = "sound timing (PIT channel 0) — role inferred, not confirmed"
+bucket = "platform"
+
 [map.segment.36c0]
 label = "video driver"
 bucket = "platform"

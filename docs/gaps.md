@@ -24,6 +24,47 @@ would mean the register was written after the fact.
 
 ---
 
+## Correctness defects found and closed
+
+### D1 — Direct far calls were invisible, so the call graph had no cross-segment edges — ✅ closed (2026-08-07)
+
+`atlas` matched capstone's *rendered text* for a far branch against
+`0x1dcb:0x4322`. Capstone writes `0x1dcb, 0x4322`. The pattern therefore
+matched nothing, ever, and every direct far call fell through to the
+"cannot follow this" branch.
+
+In a large-model DOS program **every** inter-segment call is a direct far
+call, so on SR2 the consequences were total: 614 call edges, none of them
+crossing a segment; 2,781 sites reported as unfollowable indirection when
+most were plain direct calls; and gap mining — which attributes a found
+function to the segment of its nearest *seeded* neighbour — filing an entire
+undiscovered segment under the wrong chunk. A 10.9 KB sound driver was
+reported as part of a race screen.
+
+Nothing raised. The tool reported a coverage percentage and a chunk table
+that were simply wrong, which is the exact failure mode this register exists
+to catch, and it survived several rounds of me reading its output.
+
+**What closed it:** read the target from capstone's structured operands — a
+`ptr16:16` branch carries two immediates, segment first — never from the
+rendering. Plus address canonicalisation: a real-mode address has many
+`segment:offset` spellings (SR2 reaches its main code segment as both `0`
+and `1`), so the same function found two ways became two functions in two
+chunks. One spelling per linear address now, seeds registered first so a
+project's own notation stays authoritative.
+
+**Effect on SR2:** call edges 614 → 2,127, of which **903 cross a segment**;
+reported indirection 2,781 → 543; functions 802 → 854; and the chunk table
+gained the sound driver as its own chunk instead of 100 functions
+misattributed to the drive-in race.
+
+**Lesson, now B10:** parse structure, never rendering. A disassembler's text
+output is a rendering choice that can differ by version, mode and vendor; the
+operand list is the data. Where text must be parsed, the parse needs a test
+that would fail if the rendering changed.
+
+---
+
 ## Capability gaps
 
 ### G1 — There is one address model, and it is 16-bit segmented — ✅ closed
