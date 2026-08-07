@@ -292,3 +292,11 @@ def test_renderer_policy_says_its_arithmetic_is_sweepable(built):
     for f in built.functions.values():
         f.bucket = "renderer"
     assert "arithmetic must be oracled" in datamap.render(built)
+
+
+def test_a_segment_override_is_not_a_dgroup_global(built):
+    """`es:[0x4e6a]` is not DGROUP's `0x4e6a`. Naming it is worse than
+    missing it: the address exists in DGROUP and means something else."""
+    text = datamap.render(built)
+    assert "Operands under a segment override" in text
+    assert "blind spot, stated rather than hidden" in text

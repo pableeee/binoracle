@@ -58,6 +58,16 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
         f"({100 * atlas.claimed_bytes / atlas.image_size:.0f}%) |",
         f"| Call sites through a pointer (unfollowable) | "
         f"{sum(f.indirect_calls for f in fns.values())} |",
+        f"| Operands under a segment override (segment unresolved) | "
+        f"{sum(f.foreign_slots for f in fns.values())} in "
+        f"{sum(1 for f in fns.values() if f.foreign_slots)} functions |",
+        "",
+        "The last row is a blind spot, stated rather than hidden. A direct",
+        "operand's displacement is an offset; which segment it indexes is the",
+        "segment register, and `es:[0x4e6a]` is not DGROUP's `0x4e6a`.",
+        "Resolving those needs to know what was loaded into ES, which this",
+        "walk does not track — so they are counted here and left out of the",
+        "globals below, rather than named as something they are not.",
         "",
     ]
 

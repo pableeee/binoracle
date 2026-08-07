@@ -112,27 +112,37 @@ Only `ax` takes a type in `out`. Every other column is a declared variable
 that already carries its own view, and allowing a second spelling would let
 the two disagree silently.
 
-### G-esseg — Writes through a segment register are attributed to DGROUP — open
+### G-esseg — Operands under a segment override were attributed to DGROUP — ✅ closed (2026-08-07)
 
-`probe` and the atlas resolve a memory write by its offset, assuming `DS`.
-`author_mode8_strip` (`FUN_1dcb_33ac`) loads `ES` from `DS:0x870e` — the far
-course segment — and writes the whole 370-word strip through it, so the map
-files those writes as DGROUP globals `p_author_mode8_strip_rw1` at `ds:4e90`
-and friends. Those addresses exist in DGROUP and mean something else there.
+`probe` and the atlas read a direct memory operand's displacement and filed
+it as a DGROUP offset. A displacement is only half an address: which segment
+it indexes is the segment register, and `es:[0x4e6a]` is not DGROUP's
+`0x4e6a`. `probe`'s own docstring justified the shortcut — "segment
+overrides other than CS resolve to DGROUP, which is exactly right for this
+ABI (DS == ES == SS)" — which is true of the *default* state and false the
+moment a routine reloads a segment register on purpose.
 
-Nothing downstream is wrong today: the `[fn.*]` entry declares the strip
-against `[region.course]` and reads it from the right place. But the atlas's
-global list carries a dozen provisional names pointing at the wrong segment,
-and any future reader who trusts them is being misled — which is B9's
-concern (a machine guess hardening into a wrong assumption) reached by a
+SR2's `author_mode8_strip` (`FUN_1dcb_33ac`) does exactly that: it points ES
+at the far course segment and writes 370 words through it. The map credited
+it with **29** DGROUP globals — `p_author_mode8_strip_rw1` at `ds:4e90` and
+friends — at addresses that exist in DGROUP and mean something else there.
+Naming them was worse than missing them, which is B9's concern reached by a
 different route.
 
-**What would close it:** track the current segment register per write in the
-write hook, and either resolve against a declared `[region.*]` or refuse to
-name the global at all. Refusing is the cheaper half and the more honest one:
-a write whose segment is unknown should be counted and reported, not named.
+**Closed by resolving only DS-relative operands, and counting the rest.**
+An operand under an override we cannot resolve increments a per-function
+`foreign_slots` and is reported in the map's blind-spot row, never named
+(B8). Doing it properly — following what was loaded into ES and resolving
+against a declared `[region.*]` — is dataflow the walk does not do, and
+guessing is what caused this.
 
-
+Measured before changing anything, because excluding operands trades a
+false-positive problem for a false-negative one: across SR2, **113 `es:` and
+23 `ss:` operands against 9,336 plain ones**, in 26 functions of 854 — and
+**23 of those 26 load ES themselves**, so the override really is pointing
+elsewhere. Afterwards the map holds 1,139 globals instead of 1,198, and
+`author_mode8_strip` is credited with `ds:870e`–`ds:8710`: the two words it
+loads into ES, and nothing else.
 
 ### G1 — There is one address model, and it is 16-bit segmented — ✅ closed
 

@@ -81,6 +81,9 @@ class Function:
     oracled: bool = False       # has an [fn.*] entry in oracle.toml
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
+    #: Direct memory operands carrying a segment override we cannot resolve
+    #: (`es:`, `ss:`). Counted, never named — see `discover`.
+    foreign_slots: int = 0
     bucket: str = "unclassified"
 
     @property
@@ -257,7 +260,8 @@ def discover(cfg: Config, target, seeds: set[FnKey],
     """Close the call graph from `seeds`, recording what each function touches."""
     from capstone import (Cs, CS_ARCH_X86, CS_AC_READ, CS_AC_WRITE,
                           CS_GRP_CALL, CS_GRP_JUMP)
-    from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_CS
+    from capstone.x86 import (X86_OP_IMM, X86_OP_MEM, X86_REG_CS, X86_REG_DS,
+                              X86_REG_ES, X86_REG_SS)
 
     md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
@@ -305,13 +309,34 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     fn.interrupts += 1
 
                 for op in ins.operands:
-                    if (op.type == X86_OP_MEM and op.mem.segment != X86_REG_CS
-                            and not (op.mem.base or op.mem.index)):
-                        slot = op.mem.disp & 0xFFFF
-                        if op.access & CS_AC_READ:
-                            fn.reads.add(slot)
-                        if op.access & CS_AC_WRITE:
-                            fn.writes.add(slot)
+                    if (op.type != X86_OP_MEM or op.mem.base or op.mem.index
+                            or op.mem.segment == X86_REG_CS):
+                        continue
+                    # An operand's displacement is an offset, not an address.
+                    # Which segment it is an offset *into* is the segment
+                    # register, and only DS (or no override, which means DS)
+                    # lands in DGROUP. `es:[0x4e6a]` is a different place
+                    # entirely — `author_mode8_strip` points ES at the far
+                    # course segment and writes 370 words through it, which
+                    # this loop used to file as DGROUP globals at ds:4e6a and
+                    # friends. Naming them was worse than missing them: the
+                    # addresses exist in DGROUP and mean something else.
+                    #
+                    # Resolving them properly needs to know what was loaded
+                    # into ES, which is dataflow this walk does not do. So
+                    # they are counted and reported rather than guessed (B8).
+                    # Measured on SR2: 113 `es:` and 23 `ss:` operands against
+                    # 9,336 plain ones, in 26 functions of 854 — and 23 of
+                    # those 26 load ES themselves, so the override really is
+                    # pointing somewhere else.
+                    if op.mem.segment not in (0, X86_REG_DS):
+                        fn.foreign_slots += 1
+                        continue
+                    slot = op.mem.disp & 0xFFFF
+                    if op.access & CS_AC_READ:
+                        fn.reads.add(slot)
+                    if op.access & CS_AC_WRITE:
+                        fn.writes.add(slot)
 
                 if CS_GRP_CALL in groups:
                     far = far_target(ins)

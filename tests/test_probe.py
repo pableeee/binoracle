@@ -127,3 +127,39 @@ def test_declared_args_with_no_generator_says_so(synthetic_project):
     runner = Runner(cfg, name, require_generator=False)
     with pytest.raises(ValueError, match="declared in `args`"):
         runner.eval({})
+
+
+class _FakeTarget:
+    """Just enough target for `_static_reads`: 16-bit mode and a byte image."""
+
+    class _Layout:
+        flat = False
+
+    def __init__(self, code: bytes, base: int = 0x100):
+        self.layout = self._Layout()
+        self.lm = bytearray(base) + bytearray(code)
+        self.base = base
+
+
+def _reads_of(code: bytes):
+    from collections import Counter
+    t = _FakeTarget(code)
+    return probe._static_reads(t, Counter({t.base: 1}), code_base=0)
+
+
+def test_a_plain_operand_is_a_dgroup_slot():
+    #  or byte ptr [0x4e6a], 0x10
+    found, unresolved, _sites, foreign = _reads_of(b"\x80\x0e\x6a\x4e\x10")
+    assert 0x4E6A in found and foreign == 0 and unresolved == 0
+
+
+def test_a_segment_override_is_counted_not_named():
+    """`es:[0x4e6a]` is an offset into whatever ES holds. SR2's
+    `author_mode8_strip` points ES at the far course segment and writes 370
+    words through it; attributing those to DGROUP named a dozen globals that
+    mean something else there."""
+    #  or byte ptr es:[0x4e6a], 0x10   (0x26 = ES override prefix)
+    found, _unresolved, sites, foreign = _reads_of(b"\x26\x80\x0e\x6a\x4e\x10")
+    assert 0x4E6A not in found, "must not be filed as a DGROUP global"
+    assert foreign == 1, "and must not vanish silently either (B8)"
+    assert sites, "the site is reported so it can be gone to"

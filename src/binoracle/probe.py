@@ -90,6 +90,10 @@ class ProbeReport:
     outside: dict[int, Access]
     stack_writes: int
     unresolved_reads: int
+    #: Operands under a segment override (`es:`, `ss:`) whose segment this
+    #: walk cannot resolve. Counted so the shortfall is visible rather than
+    #: being silently attributed to DGROUP.
+    foreign_reads: int
     unresolved_sites: set[int]
     faults: list[str]
     declared: dict[int, str]
@@ -161,6 +165,14 @@ class ProbeReport:
                 lines.append(f"  {lin:#08x}  -w  {a.writes:6d}  "
                              f"{self._site_list(a)}")
 
+        if self.foreign_reads:
+            lines.append(
+                f"\n{self.foreign_reads} operand(s) under a segment override "
+                f"(`es:`/`ss:`) — an offset into a segment this walk cannot "
+                f"resolve, so they are absent from the list above rather than "
+                f"attributed to DGROUP, where the same offset means something "
+                f"else.")
+
         if self.unresolved_reads:
             lines.append(
                 f"\n{self.unresolved_reads} indexed read(s) could not be "
@@ -199,11 +211,19 @@ def _static_reads(target, executed: Counter, code_base: int):
     """Attribute direct memory operands of the instructions that executed.
 
     Returns (offset -> [reads, writes, sizes, sites], unresolved_count,
-    unresolved_sites). Segment overrides other than CS resolve to DGROUP,
-    which is exactly right for this ABI (DS == ES == SS).
+    unresolved_sites, foreign_count).
+
+    **Only DS-relative operands are DGROUP.** This used to resolve every
+    non-CS override to DGROUP, on the reasoning that small-model C keeps
+    DS == ES == SS. That is true of the *default* state and false the moment
+    a routine reloads a segment register on purpose: SR2's
+    `author_mode8_strip` points ES at the far course segment and writes 370
+    words through it, and this loop reported them as DGROUP globals whose
+    addresses mean something else entirely. An operand under an override we
+    cannot resolve is counted and reported, never named (B8).
     """
     from capstone import Cs, CS_ARCH_X86, CS_AC_READ, CS_AC_WRITE
-    from capstone.x86 import X86_OP_MEM, X86_REG_CS
+    from capstone.x86 import X86_OP_MEM, X86_REG_CS, X86_REG_DS
 
     md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
@@ -211,6 +231,7 @@ def _static_reads(target, executed: Counter, code_base: int):
     found: dict[int, tuple[int, int, set, set]] = {}
     unresolved = 0
     unresolved_sites: set[int] = set()
+    foreign = 0
 
     for lin, count in executed.items():
         chunk = bytes(target.lm[lin:lin + 16])
@@ -228,6 +249,11 @@ def _static_reads(target, executed: Counter, code_base: int):
                 unresolved += count
                 unresolved_sites.add(site)
                 continue
+            if op.mem.segment not in (0, X86_REG_DS):
+                # es:/ss: — an offset into a segment this walk cannot resolve.
+                foreign += count
+                unresolved_sites.add(site)
+                continue
             off = op.mem.disp & 0xFFFF
             reads, writes, sizes, sites = found.get(off, (0, 0, set(), set()))
             if op.access & CS_AC_READ:
@@ -238,7 +264,7 @@ def _static_reads(target, executed: Counter, code_base: int):
             sites.add(site)
             found[off] = (reads, writes, sizes, sites)
 
-    return found, unresolved, unresolved_sites
+    return found, unresolved, unresolved_sites, foreign
 
 
 def measure(cfg: Config, fn_name: str, n: int, seed: int,
@@ -293,7 +319,7 @@ def measure(cfg: Config, fn_name: str, n: int, seed: int,
             # fault; what it touched before dying is still evidence.
             faults.append(str(e))
 
-    static, unresolved, unresolved_sites = _static_reads(
+    static, unresolved, unresolved_sites, foreign = _static_reads(
         target, executed.counts, code_base)
     for off, (reads, _writes, sizes, sites) in static.items():
         if off >= stack_floor:
@@ -318,7 +344,8 @@ def measure(cfg: Config, fn_name: str, n: int, seed: int,
     return ProbeReport(
         fn_name=fn_name, ghidra=fn.ghidra_name, code_seg=fn.gseg, cases=ran,
         accesses=accesses, outside=outside, stack_writes=stack_writes[0],
-        unresolved_reads=unresolved, unresolved_sites=unresolved_sites,
+        unresolved_reads=unresolved, foreign_reads=foreign,
+        unresolved_sites=unresolved_sites,
         faults=faults, declared=declared, used_declared=used,
         set_by_cases=set(written),
         had_generator=runner.has_generator,
