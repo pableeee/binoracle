@@ -67,21 +67,26 @@ that would fail if the rendering changed.
 
 ## Capability gaps
 
-### G-fixture — One fixture cannot span several functions — open
+### G-fixture — One fixture cannot span several functions — ✅ closed by decision (2026-08-07)
 
-`check_projection.py` sweeps four projectors into a *single* Rust table with
+`check_projection.py` swept four projectors into a *single* Rust table with
 a function-name column, because they are the same shape at four addresses.
 binoracle models one `[fn.*]` per function and emits one const per function,
-so migrating that script reproduces every value (verified: all 1,920 rows
-identical) but not the committed table's *shape*.
+so migrating that script reproduced every value (verified: all 1,920 rows
+identical, keyed by input) but not the committed table's *shape*.
 
-Consequence: the old script cannot be retired until either binoracle can
-emit a combined fixture, or the consuming test is restructured into four
-tables. The values are not in doubt; only the packaging.
+The proposed fix was an `[emit.group]` naming several functions to render as
+one table with a discriminator column. **We did not build it, and should
+not.** The thing being preserved was a `&str` column that the consuming test
+`match`ed on — a type the compiler cannot check, standing between real
+values and the tool that produces them. Four typed tables and a dispatch
+closure are better Rust than one stringly-typed table, so the packaging
+changed on the consumer's side and the tool stayed as it was.
 
-**What would close it:** an `[emit.group]` naming several functions to render
-as one table with a discriminator column — or a decision that restructuring
-the consumer is the right answer and this is not a gap at all.
+The general rule this leaves: when a fixture's *shape* is the only thing
+blocking a migration, look hard at whether that shape was good before
+teaching the emitter to reproduce it. Reopen this if a case turns up where
+the grouping is genuinely in the data rather than in one test's convenience.
 
 ### G-ax — The return value has no declared signedness — ✅ closed (2026-08-07)
 

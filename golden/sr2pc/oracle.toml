@@ -199,8 +199,9 @@ in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
 out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_x.emit]
-rust_const = "PROJ_X_VECTORS"
+rust_const = "PROJ_X"
 rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # FUN_1dcb_0684 — forward screen Y. One of the four road projectors; they share
@@ -214,8 +215,9 @@ in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
 out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_y.emit]
-rust_const = "PROJ_Y_VECTORS"
+rust_const = "PROJ_Y"
 rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # FUN_1dcb_06ba — backward screen X (mirror). One of the four road projectors; they share
@@ -229,8 +231,9 @@ in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
 out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_x_back.emit]
-rust_const = "PROJ_X_BACK_VECTORS"
+rust_const = "PROJ_X_BACK"
 rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # FUN_1dcb_070e — backward screen Y (mirror). One of the four road projectors; they share
@@ -244,8 +247,9 @@ in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
 out = ["ax:i16"]            # a screen coordinate, and it goes negative
 
 [fn.proj_y_back.emit]
-rust_const = "PROJ_Y_BACK_VECTORS"
+rust_const = "PROJ_Y_BACK"
 rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # FUN_1dcb_33ac — `author_mode8_strip`, the 370-word mode-8 flag strip and its
