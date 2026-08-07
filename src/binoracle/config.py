@@ -74,22 +74,29 @@ class Config:
     # ---- factories ---------------------------------------------------------
 
     def load_target(self) -> Target:
-        lm = loaders.load(self.target.loader, self.target.image)
-        return Target(lm, self.target.layout)
+        image = loaders.load(self.target.loader, self.target.image)
+        return Target(image, self.target.layout)
 
     def state_map(self, target: Target) -> StateMap:
         sm = StateMap()
+        flat = self.target.layout.flat
         for name, spec in self.words.items():
-            sm.add_word(name, spec, target.dgroup_lin)
+            sm.add_word(name, spec, target.dgroup_lin, flat=flat)
         for sname, (base, fields) in self.structs.items():
-            sm.add_struct(sname, base, fields, target.dgroup_lin)
+            sm.add_struct(sname, base, fields, target.dgroup_lin, flat=flat)
         return sm
 
-    def abi(self):
+    def abi(self, fn: FnCfg | None = None):
+        """The calling convention for one function.
+
+        Resolved per function rather than per config (gaps.md G3). With no
+        function given — probe on a bare address, tooling that only needs a
+        backend — the target's default for its architecture is used.
+        """
         from . import abi
-        # v1: all fns in one config share one convention family (cdecl16
-        # handles both near and far per-fn). Revisit when a second family lands.
-        return abi.make("near-cdecl")
+        if fn is not None:
+            return abi.make(fn.call)
+        return abi.make("cdecl32" if self.target.layout.flat else "near-cdecl")
 
     def fn(self, name: str) -> FnCfg:
         try:
@@ -99,11 +106,27 @@ class Config:
                            f"(have: {', '.join(self.fns) or 'none'})") from None
 
 
-def _parse_addr(spec: str) -> tuple[int, int]:
-    """"1001:cb98" -> (0x1001, 0xcb98). Ghidra convention, hex, no 0x."""
-    seg, _, off = spec.partition(":")
-    if not off:
-        raise ValueError(f"bad fn addr {spec!r} (want 'gseg:off', hex)")
+def _parse_addr(spec: str | int, flat: bool = False) -> tuple[int, int]:
+    """Function address, in whichever model the target uses.
+
+    Segmented: `"1001:cb98"` -> `(0x1001, 0xcb98)`, Ghidra convention, hex,
+    no `0x`. Flat: `"0x100ac1c0"` (or a TOML integer) -> `(0, 0x100ac1c0)`,
+    because a flat target declares `ghidra_base = 0`, which makes `Target.lin`
+    the identity — one address path, not two.
+    """
+    if isinstance(spec, int):
+        if not flat:
+            raise ValueError(f"bad fn addr {spec!r} (want 'gseg:off', hex)")
+        return 0, spec
+    seg, sep, off = spec.partition(":")
+    if not sep:
+        if not flat:
+            raise ValueError(f"bad fn addr {spec!r} (want 'gseg:off', hex)")
+        return 0, int(seg, 16 if seg.lower().startswith("0x") else 16)
+    if flat:
+        raise ValueError(
+            f"bad fn addr {spec!r}: arch = 'x86-32' is flat, so an address is "
+            f"a single linear value ('0x100ac1c0'), not 'gseg:off'")
     return int(seg, 16), int(off, 16)
 
 
@@ -120,19 +143,34 @@ def load(path: str | Path) -> Config:
         doc = tomllib.load(f)
 
     t = doc["target"]
+    arch = t.get("arch", "x86-16")
+    flat = arch == "x86-32"
     lay = t.get("layout", {})
+    if flat:
+        for key in ("ghidra_base", "dgroup", "sentinel"):
+            if key in lay:
+                raise ValueError(
+                    f"[target.layout] {key} is segmented-model only; "
+                    f"arch = {arch!r} has no segments (see "
+                    f"docs/config-reference.md)")
+    elif "dgroup" not in lay:
+        raise ValueError("[target.layout] dgroup is required for x86-16")
     layout = Layout(
         ghidra_base=lay.get("ghidra_base", 0),
-        dgroup=lay["dgroup"],
+        dgroup=lay.get("dgroup", 0),
         stack=str(lay.get("stack", "dgroup")),
         sentinel=lay.get("sentinel", 0x9000),
-        mem_size=lay.get("mem_size", 0x100000),
+        # 0 means "size it from the image" — right for a flat target, whose
+        # extent the loader knows and the config should not have to repeat.
+        mem_size=lay.get("mem_size", 0 if flat else 0x100000),
         sp=lay.get("sp", 0xFF00),
+        flat=flat,
+        stack_size=lay.get("stack_size", 0x40000),
     )
     target = TargetCfg(
         image=_resolve(root, t["image"]),
-        loader=t.get("loader", "mz"),
-        arch=t.get("arch", "x86-16"),
+        loader=t.get("loader", "le" if flat else "mz"),
+        arch=arch,
         layout=layout,
     )
 
@@ -143,13 +181,13 @@ def load(path: str | Path) -> Config:
 
     fns: dict[str, FnCfg] = {}
     for name, f_ in doc.get("fn", {}).items():
-        gseg, off = _parse_addr(f_["addr"])
+        gseg, off = _parse_addr(f_["addr"], flat=flat)
         emit = f_.get("emit", {})
         fns[name] = FnCfg(
             name=name,
             gseg=gseg,
             off=off,
-            call=f_.get("call", "near-cdecl"),
+            call=f_.get("call", "cdecl32" if flat else "near-cdecl"),
             generator=_resolve(root, f_["generator"]) if "generator" in f_ else None,
             in_cols=list(f_.get("in", [])),
             arg_names=tuple(f_.get("args", [])),

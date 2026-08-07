@@ -12,19 +12,30 @@ A complete, production example: [`golden/sr2pc/oracle.toml`](../golden/sr2pc/ora
 | Key | Required | Default | Meaning |
 |---|---|---|---|
 | `image` | yes | — | Path to the binary. Env vars expanded (`"$SR2PC_ROOT/build/GAME.EXE"`), so copyrighted binaries can stay out of the repo. |
-| `loader` | no | `"mz"` | `"mz"` (DOS executable, header stripped, no relocation — see `loaders/mz.py` for why) or `"flat"` (raw bytes). |
-| `arch` | no | `"x86-16"` | Selects the backend. v1: `"x86-16"` only. |
+| `loader` | no | `"mz"`, or `"le"` when `arch = "x86-32"` | `"mz"` (DOS executable, header stripped, no relocation — see `loaders/mz.py` for why), `"le"` (Linear Executable: DOS/4GW, DOS32A, Watcom-linked 32-bit DOS — objects placed at their own bases, BSS reserved, internal fixups applied), or `"flat"` (raw bytes at linear 0). |
+| `arch` | no | `"x86-16"` | Selects the backend and the address model. `"x86-16"` (real mode, segmented) or `"x86-32"` (flat). |
+
+### Segmented vs flat
+
+`arch` picks an address model, and the two do not mix keys. Under
+`arch = "x86-32"` there are no segments, so `ghidra_base`, `dgroup` and
+`sentinel` are **rejected** rather than ignored, `[fn.…] addr` is a single
+linear value, and state is declared with `lin:` — `ds:` raises. Silently
+resolving `ds:0x200` against a `dgroup` of 0 would produce plausible
+addresses and quietly encode a segmented mental model into a config that has
+no segments.
 
 ## `[target.layout]`
 
 | Key | Required | Default | Meaning |
 |---|---|---|---|
 | `ghidra_base` | no | `0` | Paragraphs Ghidra adds to CODE segments (its image base). `FUN_1001_cb98` with base `0x1000` → real segment `0x0001`. Find it: entry-point `e_cs` vs Ghidra's entry segment. |
-| `dgroup` | yes | — | Real segment of the data group. Everything written `ds:0x…` resolves against it. **Not** rebased by `ghidra_base`. |
+| `dgroup` | yes (segmented) | — | Real segment of the data group. Everything written `ds:0x…` resolves against it. **Not** rebased by `ghidra_base`. |
 | `stack` | no | `"dgroup"` | SS for calls: `"dgroup"` (SS == DS — the right answer for small-model C, see architecture.md) or a hex segment string like `"0x8000"`. |
 | `sentinel` | no | `0x9000` | Far-return trap segment. Must not contain anything executable. |
-| `mem_size` | no | `0x100000` | Flat emulated memory (1 MiB covers real mode). |
-| `sp` | no | `0xff00` | Initial SP, descending. Keep above the data your calls touch. |
+| `mem_size` | no | `0x100000` segmented, sized from the image when flat | Emulated memory. 1 MiB covers real mode; leave unset for a flat target, whose extent the loader already knows. |
+| `sp` | no | `0xff00` | Initial SP, descending. Keep above the data your calls touch. Segmented only — a flat target's stack is placed above the image. |
+| `stack_size` | no | `0x40000` | Flat only: bytes reserved above the image for the stack. |
 
 ## `[region.<name>]`
 
@@ -98,12 +109,20 @@ where the port has one.
 
 | Key | Required | Default | Meaning |
 |---|---|---|---|
-| `addr` | yes | — | `"gseg:off"`, hex, Ghidra convention (`"1001:cb98"` ↔ `FUN_1001_cb98`). |
-| `call` | no | `"near-cdecl"` | `"near-cdecl"` or `"far-cdecl"`. |
+| `addr` | yes | — | Segmented: `"gseg:off"`, hex, Ghidra convention (`"1001:cb98"` ↔ `FUN_1001_cb98`). Flat: one linear value, `"0xd24b5"`. |
+| `call` | no | `"near-cdecl"`, or `"cdecl32"` when flat | `"near-cdecl"`, `"far-cdecl"`, `"cdecl32"` (arguments on the stack), `"watcall32"` (Watcom register calling: EAX, EDX, EBX, ECX, then the stack). Resolved **per function**, so one config may mix families. |
 | `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
 | `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
 | `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the raw return value. |
 | `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |
+
+> **`call` is a claim about the binary, and a wrong one does not announce
+> itself.** Arguments placed where the callee does not look mean it reads
+> whatever was there, runs to completion, and returns a plausible number —
+> every sentinel and budget check passes. Verified on real machine code:
+> Carmageddon's `FUN_000d24b5` matches its predicted behaviour on 500/500
+> cases as `cdecl32` and returns a clean, silent, wrong answer as
+> `watcall32`. See gaps.md U3.
 
 ### `[fn.<name>.emit]`
 

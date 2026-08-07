@@ -194,6 +194,139 @@ def normalize(case):
 '''
 
 
+# ---------------------------------------------------------------------------
+# 32-bit flat sibling. Same discipline as the 16-bit image above: hand
+# assembled, no game data, every offset commented, so a contributor with no
+# DOS checkout can still run the whole x86-32 path.
+#
+#   0x010 add32   (cdecl32)   mov eax,[esp+4]; add eax,[esp+8]; [0x208]=eax
+#   0x030 watsum  (watcall32) add eax,edx; [0x208]=eax
+#         -- the same computation under a different convention, so a config
+#            mixing families is exercised rather than merely allowed (G3).
+#   0x050 fmath   (cdecl32)   [0x208] = (int)(fa * fb)      -- trusted x87
+#   0x070 ftrans  (cdecl32)   [0x208] = (int)sin(fa)        -- DENYLISTED
+#   0x090 regleak (cdecl32)   [0x208]=esi; esi=0xDEADBEEF
+#         -- sum must read 0 on every case; a nonzero one means the previous
+#            case's registers survived into this one (U5), which under a
+#            register-passing convention is live input, not untidiness.
+#   0x0b0 fpu8    (cdecl32)   fld1 x8; [0x208]=(int)st0
+#         -- exactly fills the 8-deep x87 stack. Fine forever if the FPU is
+#            reset per call; from the second case on, the stack is already
+#            occupied, the 8th push overflows and the store yields the integer
+#            indefinite. The B2 violation U5 describes, made observable.
+
+def _image32() -> bytes:
+    add32 = bytes.fromhex("8B442404" "03442408" "A308020000" "C3")
+    watsum = bytes.fromhex("01D0" "A308020000" "C3")
+    fmath = bytes.fromhex("DD0510020000" "DC0D18020000" "DB1D08020000" "C3")
+    ftrans = bytes.fromhex("DD0510020000" "D9FE" "DB1D08020000" "C3")
+    regleak = bytes.fromhex("893508020000" "BEEFBEADDE" "C3")
+    fpu8 = bytes.fromhex("D9E8" * 8) + bytes.fromhex("DB1D08020000" "C3")
+    img = bytearray(0x300)
+    for off, code in ((0x10, add32), (0x30, watsum), (0x50, fmath),
+                      (0x70, ftrans), (0x90, regleak), (0xB0, fpu8)):
+        img[off:off + len(code)] = code
+    return bytes(img)
+
+
+ADDER32 = _image32()
+
+ORACLE32_TOML = """
+[target]
+image = "adder32.bin"
+loader = "flat"
+arch = "x86-32"
+
+[words]
+a   = "lin:0x200:u32"
+b   = "lin:0x204:u32"
+sum = "lin:0x208:i32"
+fa  = "lin:0x210:u32"          # low half of a f64; state has no float type yet (G4)
+fa_hi = "lin:0x214:u32"
+fb  = "lin:0x218:u32"
+fb_hi = "lin:0x21c:u32"
+
+[fn.add32]
+addr = "0x10"
+call = "cdecl32"
+generator = "gen32_add.py"
+args = ["x", "y"]
+in = ["x", "y"]
+out = ["sum", "ax"]
+
+[fn.watsum]
+addr = "0x30"
+call = "watcall32"
+generator = "gen32_add.py"
+args = ["x", "y"]
+in = ["x", "y"]
+out = ["sum", "ax"]
+
+[fn.fmath]
+addr = "0x50"
+call = "cdecl32"
+generator = "gen32_float.py"
+in = ["fa", "fa_hi", "fb", "fb_hi"]
+out = ["sum"]
+
+[fn.ftrans]
+addr = "0x70"
+call = "cdecl32"
+generator = "gen32_float.py"
+in = ["fa", "fa_hi", "fb", "fb_hi"]
+out = ["sum"]
+
+[fn.regleak]
+addr = "0x90"
+call = "cdecl32"
+generator = "gen32_empty.py"
+out = ["sum"]
+
+[fn.fpu8]
+addr = "0xb0"
+call = "cdecl32"
+generator = "gen32_empty.py"
+out = ["sum"]
+"""
+
+GEN32_ADD = '''
+def cases(rng, n):
+    for _ in range(n):
+        yield {"x": rng.randint(0, 10000), "y": rng.randint(0, 10000)}
+'''
+
+GEN32_FLOAT = '''
+"""Feeds f64 operands as their two halves — state.py has no float type yet
+(gaps.md G4), and inventing one here would hide that."""
+import struct
+
+def cases(rng, n):
+    for _ in range(n):
+        a = float(rng.randint(1, 20))
+        b = float(rng.randint(1, 20))
+        alo, ahi = struct.unpack("<II", struct.pack("<d", a))
+        blo, bhi = struct.unpack("<II", struct.pack("<d", b))
+        yield {"fa": alo, "fa_hi": ahi, "fb": blo, "fb_hi": bhi}
+'''
+
+GEN32_EMPTY = '''
+def cases(rng, n):
+    for _ in range(n):
+        yield {}
+'''
+
+
+@pytest.fixture
+def synthetic32_project(tmp_path: Path) -> Path:
+    """A ready-to-run x86-32 flat project; returns the path to oracle.toml."""
+    (tmp_path / "adder32.bin").write_bytes(ADDER32)
+    (tmp_path / "oracle.toml").write_text(ORACLE32_TOML)
+    (tmp_path / "gen32_add.py").write_text(GEN32_ADD)
+    (tmp_path / "gen32_float.py").write_text(GEN32_FLOAT)
+    (tmp_path / "gen32_empty.py").write_text(GEN32_EMPTY)
+    return tmp_path / "oracle.toml"
+
+
 @pytest.fixture
 def synthetic_project(tmp_path: Path) -> Path:
     """A ready-to-run project directory; returns the path to oracle.toml."""

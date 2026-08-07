@@ -33,18 +33,18 @@ class Unicorn16Backend:
         self.target = target
         self.abi = abi
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
-        self.uc.mem_map(0, target.layout.mem_size)
+        self.uc.mem_map(0, target.mem_size)
         self.uc.mem_write(0, target.lm)
         self._snapshot: bytes | None = None
 
     # ---- Backend protocol --------------------------------------------------
 
     def snapshot(self) -> None:
-        self._snapshot = bytes(self.uc.mem_read(0, self.target.layout.mem_size))
+        self._snapshot = bytes(self.uc.mem_read(0, self.target.mem_size))
 
     def reset(self) -> None:
         if self._snapshot is None:
-            self.uc.mem_write(0, b"\x00" * self.target.layout.mem_size)
+            self.uc.mem_write(0, b"\x00" * self.target.mem_size)
             self.uc.mem_write(0, self.target.lm)
         else:
             self.uc.mem_write(0, self._snapshot)

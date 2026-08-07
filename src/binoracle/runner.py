@@ -102,7 +102,7 @@ class Runner:
 
         self.target = cfg.load_target()
         self.state = cfg.state_map(self.target)
-        self.backend = backends.make(cfg, self.target)
+        self.backend = backends.make(cfg, self.target, self.fn)
         self.mem = MemView(self.backend, self.state, cfg.regions)
         # `probe` runs before anyone knows a function's inputs, so a generator
         # is optional there; every other command requires one.

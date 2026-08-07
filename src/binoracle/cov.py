@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 
 from .config import Config, FnCfg
 from .runner import Runner
+from .target import cs_mode as _cs_mode
 
 # Instructions that end a block without transferring control anywhere we can
 # follow. `hlt` included so a wildly wrong entry point terminates rather than
@@ -78,6 +79,27 @@ class Coverage:
     def missed(self) -> list[Block]:
         return [b for off, b in sorted(self.blocks.items()) if off not in self.hit]
 
+    @property
+    def denylisted(self) -> list[tuple[int, str, bool]]:
+        """Instructions the backend cannot compute faithfully (gaps.md G8).
+
+        The *static* half of the check: everything in the discovered CFG,
+        whether a sweep reached it or not. The dynamic half lives in the
+        backend and raises on the run that reaches one — this is the early
+        warning, and it is the half that can see a branch no case has taken
+        yet. Over-warning on genuinely dead code is the acceptable direction
+        to be wrong in; the reverse would emit a fixture that is confidently
+        wrong.
+        """
+        from .denylist import UNTRUSTED_X86_MNEMONICS
+
+        out = []
+        for off, text in sorted(self.disasm.items()):
+            mnemonic = text.split(" ", 1)[0]
+            if mnemonic in UNTRUSTED_X86_MNEMONICS:
+                out.append((off, mnemonic, off in self.executed))
+        return out
+
     def gname(self, off: int) -> str:
         """Offset -> the Ghidra-style address the RE notes use."""
         return f"{self.fn.gseg:04x}:{off:04x}"
@@ -109,6 +131,16 @@ class Coverage:
                     lines.append("      <- no direct predecessor found "
                                  "(indirect branch target, or dead code)")
 
+        denied = self.denylisted
+        if denied:
+            lines.append(
+                f"\n{len(denied)} instruction(s) this backend does not compute "
+                f"like real hardware (docs/gaps.md U1) — a fixture covering "
+                f"them would be wrong, not approximate:")
+            for off, mnemonic, reached in denied:
+                state = "REACHED by this sweep" if reached else "not reached"
+                lines.append(f"  {self.gname(off)}  {mnemonic}  ({state})")
+
         if self.unresolved:
             lines.append(f"\n{len(self.unresolved)} indirect branch(es) not "
                          f"followed statically — blocks reachable only through "
@@ -119,8 +151,8 @@ class Coverage:
 
 
 def _decoder(target):
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    from capstone import Cs, CS_ARCH_X86
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
     return md
 

@@ -71,13 +71,24 @@ def parse_type(spec: str) -> VarType:
     return VarType(signed, elem_size, dims)
 
 
-def parse_loc(spec: str, dgroup_lin: int) -> int:
-    """"ds:0xa1e4" -> dgroup_lin + 0xa1e4; "lin:0x46096" -> 0x46096."""
+def parse_loc(spec: str, dgroup_lin: int, flat: bool = False) -> int:
+    """"ds:0xa1e4" -> dgroup_lin + 0xa1e4; "lin:0x46096" -> 0x46096.
+
+    On a flat target `ds:` is refused rather than silently resolving against
+    `dgroup_lin = 0`. Adding zero would "work", produce plausible addresses,
+    and quietly encode a segmented mental model into a config that has no
+    segments — the kind of wrong that surfaces as unexplainable fixtures.
+    """
     kind, _, off = spec.partition(":")
     if not off:
         raise ValueError(f"bad location spec {spec!r} (want 'ds:0x…' or 'lin:0x…')")
     value = int(off, 16)
     if kind == "ds":
+        if flat:
+            raise ValueError(
+                f"{spec!r}: 'ds:' is segmented-model only. This target is "
+                f"flat (arch = 'x86-32') — use 'lin:0x…' with the absolute "
+                f"linear address.")
         return dgroup_lin + value
     if kind == "lin":
         return value
@@ -109,15 +120,16 @@ class StateMap:
             raise ValueError(f"duplicate variable {name!r}")
         self._vars[name] = Var(name, lin, ty)
 
-    def add_word(self, name: str, spec: str, dgroup_lin: int) -> None:
+    def add_word(self, name: str, spec: str, dgroup_lin: int,
+                 flat: bool = False) -> None:
         """Declare a loose variable: "ds:0xa9c6:i16"."""
         loc, _, ty = spec.rpartition(":")
-        self.add(name, parse_loc(loc, dgroup_lin), parse_type(ty))
+        self.add(name, parse_loc(loc, dgroup_lin, flat), parse_type(ty))
 
     def add_struct(self, sname: str, base_spec: str, fields: dict[str, str],
-                   dgroup_lin: int) -> None:
+                   dgroup_lin: int, flat: bool = False) -> None:
         """Declare `sname.field` for each field: {"speed": "0x00:u16", …}."""
-        base = parse_loc(base_spec, dgroup_lin)
+        base = parse_loc(base_spec, dgroup_lin, flat)
         for fname, fspec in fields.items():
             off_s, _, ty_s = fspec.partition(":")
             self.add(f"{sname}.{fname}", base + int(off_s, 16), parse_type(ty_s))

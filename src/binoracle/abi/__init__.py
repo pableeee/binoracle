@@ -24,9 +24,22 @@ class Abi(Protocol):
         ...
 
 
+#: Which convention names each family serves. `Config.abi()` resolves per
+#: function against this, closing gaps.md G3 — before, `[fn.x] call = …`
+#: selected near vs far *within* cdecl16 and could not select anything else,
+#: so a config could not mix families.
+KINDS = ("near-cdecl", "far-cdecl", "cdecl32", "watcall32")
+
+
 def make(kind: str) -> Abi:
-    from . import cdecl16
     if kind in ("near-cdecl", "far-cdecl"):
+        from . import cdecl16
         return cdecl16.Cdecl16()
+    if kind == "cdecl32":
+        from .flat32 import Cdecl32
+        return Cdecl32()
+    if kind == "watcall32":
+        from .flat32 import Watcall32
+        return Watcall32()
     raise ValueError(f"unknown calling convention {kind!r} "
-                     f"(have: near-cdecl, far-cdecl)")
+                     f"(have: {', '.join(KINDS)})")

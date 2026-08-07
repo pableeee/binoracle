@@ -33,6 +33,21 @@ def test_rejects_non_mz():
 def test_flat_loader_passthrough(tmp_path):
     p = tmp_path / "blob.bin"
     p.write_bytes(b"\x90\x90\xc3")
-    assert load("flat", p) == b"\x90\x90\xc3"
+    image = load("flat", p)
+    assert image.flatten() == b"\x90\x90\xc3"
     with pytest.raises(ValueError):
         load("pe", p)
+
+
+def test_mz_is_one_segment_at_linear_zero():
+    """The degenerate case of the segment-list protocol.
+
+    MZ has exactly the shape v1 assumed — one lump at 0 — so widening the
+    protocol for LE must leave it placing the same bytes at the same address.
+    """
+    image = mz.load_image(make_mz(b"CODE"))
+    assert len(image.segments) == 1
+    seg = image.segments[0]
+    assert (seg.base, seg.data, seg.vsize) == (0, b"CODE", 4)
+    assert image.flatten() == b"CODE"
+    assert image.entry is None and image.applied == 0

@@ -39,8 +39,19 @@ class Backend(Protocol):
         ...
 
 
-def make(cfg: "Config", target: "Target") -> Backend:
+def make(cfg: "Config", target: "Target", fn: "FnCfg" = None) -> Backend:
+    """Build the backend for this target, with the ABI `fn` declares.
+
+    The ABI is per-function (gaps.md G3): a config may mix conventions, so
+    the backend cannot be handed one convention for every function in the
+    file the way v1 did.
+    """
+    abi = cfg.abi(fn)
     if cfg.target.arch == "x86-16":
         from .unicorn16 import Unicorn16Backend
-        return Unicorn16Backend(target, cfg.abi())
-    raise ValueError(f"no backend for arch {cfg.target.arch!r} (v1: x86-16)")
+        return Unicorn16Backend(target, abi)
+    if cfg.target.arch == "x86-32":
+        from .unicorn32 import Unicorn32Backend
+        return Unicorn32Backend(target, abi)
+    raise ValueError(
+        f"no backend for arch {cfg.target.arch!r} (have: x86-16, x86-32)")

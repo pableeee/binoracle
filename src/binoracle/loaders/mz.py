@@ -26,3 +26,16 @@ def load_module(raw: bytes) -> bytes:
         raise ValueError(f"not an MZ executable (magic {raw[:2]!r})")
     header_paragraphs = struct.unpack_from("<H", raw, 8)[0]
     return raw[header_paragraphs * 16:]
+
+
+def load_image(raw: bytes):
+    """The load module as a one-segment `Image` at linear 0.
+
+    MZ is the degenerate case of the segment-list protocol, which is the
+    point: the generalization that lets LE express three objects at three
+    bases costs MZ one wrapper and changes no byte it produces (B1).
+    """
+    from . import Image, Segment
+
+    lm = load_module(raw)
+    return Image((Segment(0, lm, len(lm), "rwx", "load-module"),))

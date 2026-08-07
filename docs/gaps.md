@@ -18,12 +18,15 @@ Two categories, and the second is the dangerous one:
   the exact failure it exists to prevent.
 
 Every entry says what would close it, in a form that can come back false.
+Closed entries stay, with what actually landed and — where it differs — what
+the entry got wrong about itself. An unbroken record of correct predictions
+would mean the register was written after the fact.
 
 ---
 
 ## Capability gaps
 
-### G1 — There is one address model, and it is 16-bit segmented
+### G1 — There is one address model, and it is 16-bit segmented — ✅ closed
 
 `Layout` (`target.py`) is built entirely from x86-16 real-mode facts:
 `ghidra_base` in paragraphs, a mandatory `dgroup`, a `sentinel` that is a
@@ -39,11 +42,16 @@ accepts `lin:0x…` absolute locations alongside `ds:0x…`, so a flat target
 declares state with the escape hatch as its *primary* form. That was not
 designed for this and works anyway.
 
-**Closed when:** a flat `Layout` variant exists, `ds:` raises a clear error
-on a flat target rather than silently adding `dgroup_lin = 0`, and the sr2pc
-goldens still reproduce byte-identically (B1).
+**Closed by** `Layout.flat`. The landing was smaller than expected and the
+reason is worth recording: a flat target declares `ghidra_base = 0` and
+`gseg = 0`, which makes `Target.lin()` — `(gseg - ghidra_base) * 16 + off` —
+the *identity*, so the segment arithmetic degenerates rather than being
+bypassed. One code path, exercised by both models, instead of a second one
+only the newer target runs. `ds:` raises on a flat target, segmented
+`[target.layout]` keys are rejected rather than ignored, and the sr2pc
+goldens still reproduce byte-identically.
 
-### G2 — A loaded binary is one lump of bytes at linear 0
+### G2 — A loaded binary is one lump of bytes at linear 0 — ✅ closed
 
 `loaders.load()` returns `bytes`. `Target.__init__` rejects anything larger
 than `mem_size` and the backend does `mem_write(0, target.lm)`.
@@ -62,12 +70,25 @@ fault at a nonsense CS:IP.
 
 **Cost:** blocks LE, PE, ELF — everything except MZ and `flat`.
 
-**Closed when:** `Loader` returns a segment list (base, data, vsize, perms)
-plus an entry point, `mz` is one segment at base 0, and a loader unit test
-builds a multi-segment container with a hand-written fixup table and asserts
-the fixups land.
+**Closed by** `loaders.Image` / `Segment` and `loaders/le.py`.
 
-### G3 — One ABI family, and the per-function `call` field is partly a lie
+**The part of this entry that was wrong.** G2 claimed the memory model had to
+change too. It did not. Linear addresses are absolute, so for a flat target
+the linear address *is* the address space — `Target` still materializes one
+contiguous byte image indexed by linear address, and `cov`, `probe` and
+`atlas` needed nothing but their disassembly mode. The gap was in expressing
+*placement*, not in representing memory.
+
+Validated both ways: `tests/test_le.py` builds a container hand-crafted to
+trip the three things that make LE parsers subtly wrong (a big-endian 24-bit
+page number in a little-endian file, an object whose `vsize` exceeds its
+stored pages, and fixups whose source offset is negative or straddles a page
+boundary), and the same tests run against a real DOS/4GW binary when
+`$CARMA_ROOT` is set — 3 objects, 27717 fixups applied, none unapplied,
+entry landing on the Watcom C runtime startup. MZ relocations are still not
+applied; that part of this entry stands.
+
+### G3 — One ABI family, and the per-function `call` field is partly a lie — ✅ closed
 
 `Config.abi()` returns `abi.make("near-cdecl")` unconditionally. The comment
 says why — `cdecl16` handles near and far internally, so a single instance
@@ -80,8 +101,12 @@ cdecl16 and cannot select anything else. A config cannot mix conventions.
 **Cost:** blocks register-based conventions (Watcom `__watcall`), pascal,
 stdcall, and any target that mixes.
 
-**Closed when:** `Config.abi()` resolves per-function, and a config with two
-functions under two different conventions sweeps correctly.
+**Closed by** `Config.abi(fn)`. `backends.make()` now takes the function, and
+`abi.make()` serves four conventions across two families. A config with two
+functions under two different families sweeps correctly
+(`tests/test_backend32.py`). What this does *not* fix is U3: resolving the
+declared convention correctly is not the same as the declaration being
+true.
 
 ### G4 — Every value in the system is an integer
 
@@ -168,7 +193,7 @@ to prevent — the same failure `cov` was built to expose, one level up.
 * a baseline file, so CI can fail on a regression rather than only on an
   outright divergence.
 
-### G8 — Nothing refuses a function the backend cannot oracle
+### G8 — Nothing refuses a function the backend cannot oracle — ✅ closed
 
 **U1** established that a subset of x87 is untrustworthy on this backend.
 That subset is currently a Python `set` in a test file. No code consults it.
@@ -186,10 +211,18 @@ catches it early and may over-warn on unreachable blocks; dynamic is exact
 but only for paths a sweep took. Both, reported separately, is the honest
 answer — the same treatment `cov` gives indirect branches.
 
-**Closed when:** the backend declares which instructions it cannot execute
-faithfully, `run`/`emit` refuse a sweep that reached one, `cov` reports
-denylisted opcodes in unreached blocks as a caveat on the fixture, and the
-refusal is tested against a synthetic function built to contain one.
+**Closed by** `denylist.py` plus both halves of the check:
+
+* **dynamic** — `Unicorn32Backend` hooks execution and raises
+  `DenylistedInstruction` on the run that reaches one, so a sweep cannot
+  complete and be recorded;
+* **static** — `Coverage.denylisted` flags every denylisted opcode in the
+  discovered CFG, *including ones no case reached*, which is precisely what
+  the dynamic half cannot see. `cov`'s report names them and says which.
+
+Tested against a synthetic 32-bit function built to contain `fsin`. The
+denylist itself is kept honest by `test_denylisted_ops_still_diverge`, which
+fails if a future emulator computes one correctly.
 
 ---
 
@@ -300,7 +333,7 @@ needs it and is declared per variable, never global.
 **Closed when:** that policy (or a better one) is written into
 `config-reference.md` and `generators.md`, and enforced.
 
-### U5 — That all mutable state lives in mapped memory
+### U5 — That all mutable state lives in mapped memory — ✅ fixed on x86-32, still true of x86-16
 
 `snapshot()`/`reset()` restore memory. They do not touch CPU state.
 
@@ -321,10 +354,19 @@ change together:
   overflows and the results change. That is a B2 violation — same seed, same
   n, different bytes, depending on nothing but case ordering.
 
-**Closed when:** the ABI zeroes or explicitly initializes the full
-architectural state it does not otherwise define, including `FNINIT` for the
-FPU, and a test asserts that running case *k* alone and running it after
-*k−1* others give identical results.
+**Fixed in `flat32.py`**, which zeroes the general registers and flags and
+executes `FNINIT` before every call. Two synthetic functions pin it: one
+stores ESI and then poisons it (every case must read 0), and one pushes
+exactly eight values onto the x87 stack (fine forever when reset; from the
+second case on, without the reset, the last push overflows and the store
+yields the integer indefinite — same seed, same n, different bytes).
+
+**Still true of `cdecl16`**, which writes DS/ES/SS/SP/CS/IP and leaves the
+rest. Benign there for the same reason as before — arguments arrive on the
+stack and no swept 16-bit function touches the FPU — and benign by
+circumstance is still not correct. Closing it there is cheap; it has not
+been done because no 16-bit target has needed it, and doing it would move
+the golden fixtures' bytes, which needs its own justification (B1).
 
 ---
 

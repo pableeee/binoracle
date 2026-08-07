@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Config
+from .target import cs_mode as _cs_mode
 
 # `lcall 0x1dcb:0x4322` — capstone renders far targets in the operand text.
 _FAR = re.compile(r"0x([0-9a-f]+)\s*:\s*0x([0-9a-f]+)")
@@ -239,11 +240,11 @@ def _merge(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
 def discover(cfg: Config, target, seeds: set[FnKey],
              names: dict[FnKey, str]) -> dict[FnKey, Function]:
     """Close the call graph from `seeds`, recording what each function touches."""
-    from capstone import (Cs, CS_ARCH_X86, CS_MODE_16, CS_AC_READ, CS_AC_WRITE,
+    from capstone import (Cs, CS_ARCH_X86, CS_AC_READ, CS_AC_WRITE,
                           CS_GRP_CALL, CS_GRP_JUMP)
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_CS
 
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
     image = target.lm
 
@@ -346,7 +347,7 @@ def plausible_code(target, seg: int, off: int, code_segs: set[int]) -> bool:
     the address is inside the image, the segment is one that already holds
     known code, and the bytes there decode as a run of valid instructions.
     """
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    from capstone import Cs, CS_ARCH_X86
 
     if seg == 0 and off == 0:
         return False
@@ -356,7 +357,7 @@ def plausible_code(target, seg: int, off: int, code_segs: set[int]) -> bool:
     if not (0 <= lin < len(target.lm) - 8):
         return False
 
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     window = bytes(target.lm[lin:lin + 32])
     if not window or window[0] in (0x00, 0xFF):
         return False
@@ -387,7 +388,7 @@ class Memory:
 
     def read(self, lin: int, size: int) -> bytes | None:
         if self.backend is not None:
-            if not (0 <= lin < self.target.layout.mem_size - size):
+            if not (0 <= lin < self.target.mem_size - size):
                 return None
             return self.backend.mem_read(lin, size)
         if not (0 <= lin < len(self.target.lm) - size):
@@ -409,10 +410,10 @@ def _read_ptr(memory: Memory, dgroup_lin: int, base_lin: int, disp: int,
 
 def collect_sites(target, functions: dict[FnKey, Function]) -> list[IndirectSite]:
     """Re-scan discovered functions, classifying every indirect call site."""
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_16, CS_GRP_CALL
+    from capstone import Cs, CS_ARCH_X86, CS_GRP_CALL
     from capstone.x86 import X86_OP_MEM, X86_OP_REG, X86_REG_CS
 
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
     sites: list[IndirectSite] = []
 
@@ -580,9 +581,9 @@ def code_likeness(target, lo: int, hi: int, samples: int = 8) -> float:
     A heuristic, and labelled as one wherever it is shown. It is a ranking for
     where to look next, not a claim.
     """
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    from capstone import Cs, CS_ARCH_X86
 
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     step = max(1, (hi - lo) // samples)
     hits = tried = 0
     for pos in range(lo, min(hi, lo + step * samples), step):

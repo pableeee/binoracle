@@ -375,6 +375,60 @@ so without it the work list was unusable past its own head.
 
 That is the honest state of a project that had no denominator a day ago.
 
+## M8 — x86-32: LE loader, flat model, Watcom ABI ✅ (2026-08-07)
+
+The second architecture, the second ABI family, and the first target the
+tool had to *refuse*.
+
+Prompted by Carmageddon (1997, DOS/4GW, Watcom C, BRender): the realistic
+next DOS target is not segmented, and it is float-heavy.
+
+**Exit criterion — met.** Against a real `CARMA.EXE`, `FUN_000d24b5` — which
+copies a global word through a caller-supplied pointer and returns 0 —
+matches its predicted behaviour on **500/500 swept cases**, with `cov`
+reporting 8/8 instructions and 1/1 blocks reached. Nothing about that
+function is remarkable, which is the point: every layer had to be right at
+once for it to come out. The full suite, including the sr2pc goldens,
+reproduces byte-identically (B1).
+
+### What landed
+
+* `loaders.Image` / `Segment` — the Loader protocol now describes *placement*
+  (base, data, vsize, perms) plus an entry point, instead of returning one
+  lump for linear 0. MZ becomes its degenerate case (gaps.md G2).
+* `loaders/le.py` — Linear Executable: object table, page map, BSS tails,
+  and internal fixups applied. 27717 applied on `CARMA.EXE`, none unapplied.
+* `Layout.flat` + `backends/unicorn32.py` + `abi/flat32.py` — flat address
+  model, 32-bit backend, and two conventions (`cdecl32`, `watcall32`).
+* Per-function ABI resolution (gaps.md G3). `Config.abi()` previously
+  returned `near-cdecl` unconditionally, so `[fn.x] call` could not select a
+  family.
+* `denylist.py` + both halves of G8's check.
+
+### Three things it taught
+
+**The memory model did not need to change, only the loader.** G2 predicted
+otherwise. Linear addresses are absolute, so for a flat target the linear
+address *is* the address space: `cov`, `probe` and `atlas` needed nothing
+but their capstone mode. The gap was in expressing placement, not in
+representing memory — and `Target.lin()` becomes the identity for a flat
+target rather than being bypassed, so both models run one code path.
+
+**U5 was real, and it was two bugs.** Registers and the x87 stack both
+carried between cases. Under a register-passing convention a leaked register
+is *live input*; the x87 stack is eight deep with wraparound, so an
+unbalanced push overflows on the ninth case and results change with nothing
+but case ordering — a silent B2 violation. `flat32.py` zeroes the
+architectural state and runs `FNINIT` per call; two synthetic functions pin
+both. The 16-bit backend still has this and gets away with it by
+circumstance.
+
+**U3 is not theoretical.** Declared `watcall32`, the same real function
+returns a clean, plausible, wrong answer on every case, and every B6 check
+passes — the sentinel is reached, the budget is not exhausted, nothing
+faults. Resolving a declared convention correctly (G3) is not the same as
+the declaration being true, and nothing yet determines the truth.
+
 ## Beyond (unscheduled, in likely order)
 
 The capability gaps below are enumerated with their closure criteria in
@@ -391,12 +445,13 @@ target is therefore conditionally oracle-able — the condition being G8,
 refusing a function whose swept path reaches an instruction the backend
 cannot execute faithfully.
 
-* **Watcom register-calling ABI** — the realistic next customer for DOS
-  targets. Blocked on gaps G3 and U3.
-* **x86-32 + ELF/PE loaders** — the `decomp/` CS binaries are the obvious
-  candidate; a DOS/4GW LE title (Carmageddon) was parsed as a second and
-  supplied the concrete numbers in G1/G2. Blocked on G1, G2, and — for any
-  float target — G4/U1/U4/U5…
+* **Float state** (gaps.md G4) — `f32`/`f64` in the type grammar, a declared
+  return type, and U4's comparison policy. The blocker for physics targets:
+  M8 can *call* Carmageddon's routines but cannot record a float they return.
+* **Determining the calling convention** (U3) rather than trusting the
+  declaration — `probe` can do it, by calling with distinguishable sentinel
+  values in registers and on the stack and reporting which the callee reads.
+* **ELF/PE loaders** — now one loader each rather than a redesign…
 * **Reference-build backend** — …and they'd arrive together with it: an
   oracle that is a compiled known-good library (ReGameDLL shape), no
   emulator involved. This is the test of the Backend seam.

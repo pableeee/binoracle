@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 
 from .config import Config
 from .runner import Runner
+from .target import cs_mode as _cs_mode
 
 DEFAULT_STACK_WINDOW = 0x1000
 
@@ -184,10 +185,10 @@ def _static_reads(target, executed: Counter, code_base: int):
     unresolved_sites). Segment overrides other than CS resolve to DGROUP,
     which is exactly right for this ABI (DS == ES == SS).
     """
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_16, CS_AC_READ, CS_AC_WRITE
+    from capstone import Cs, CS_ARCH_X86, CS_AC_READ, CS_AC_WRITE
     from capstone.x86 import X86_OP_MEM, X86_REG_CS
 
-    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md = Cs(CS_ARCH_X86, _cs_mode(target))
     md.detail = True
 
     found: dict[int, tuple[int, int, set, set]] = {}

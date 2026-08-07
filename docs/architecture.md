@@ -42,6 +42,33 @@ Getting these two conventions crossed is the classic first bug of every
 hand-rolled harness; the arithmetic lives in exactly one place so it can only
 be wrong in one place.
 
+Two address models share this protocol, chosen by `arch`. A flat 32-bit
+target declares `ghidra_base = 0` and addresses functions as `gseg = 0` with
+a linear offset, which makes the arithmetic above the *identity* — the
+segmented path degenerates rather than being bypassed, so both models run
+the same code. Above `Target`, `lm` is one contiguous image indexed by
+**linear** address in either case, which is why `cov`, `probe` and `atlas`
+carried across to x86-32 needing nothing but their disassembly mode.
+
+### 1b. `Loader` — what bytes go where (`loaders/`)
+
+Returns an `Image`: a list of `Segment(base, data, vsize, perms)` plus an
+entry point. Nothing else — it does not map memory, know the architecture,
+or place the stack.
+
+`vsize` may exceed `len(data)`; the difference is zero-fill the container
+declares but does not store. A loader that sizes an object by its stored
+pages silently drops its BSS, and the first write to an uninitialized global
+lands outside the image, surfacing much later as something else entirely.
+
+Relocations are applied here or counted here. `Image.applied` and
+`Image.unapplied` (by reason) are both reported, because a container with
+zero of each is either statically bound or misparsed, and those look
+identical from above unless the numbers are printed (B8).
+
+MZ is the degenerate case — one segment at base 0 — which is the test that
+the generalization did not cost the older format anything.
+
 ### 2. `Backend` — reset / poke / call / peek (`backends/`)
 
 The seam that decides what binoracle can generalize to. The protocol is
@@ -205,13 +232,18 @@ be resolved statically, so they are counted and reported rather than dropped
 
 ## Growth axes (in intended order of arrival)
 
-1. **Second ABI** (Watcom register-calling is the realistic next customer).
-2. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
-   binaries are the obvious candidate, likely arriving together with the
-   reference-build backend).
+1. ~~**Second ABI**~~ — landed (`cdecl32`, `watcall32`); ABI now resolves per
+   function, so a config may mix families.
+2. ~~**Second architecture/loader**~~ — landed (x86-32 flat + LE). ELF/PE
+   remain, and are now a loader each rather than a redesign.
+3. **Float state** (`f32`/`f64` in the type grammar, a declared return type,
+   and a comparison policy) — the blocker for real physics targets.
+4. **Reference-build backend** — the untested half of the Backend seam.
 
-Each of these lands behind an existing protocol; none should require
-touching the run loop.
+The first two required widening the `Loader` protocol and threading the
+function through `backends.make()`; the run loop was untouched, which is
+what B5 predicted and is the only real evidence the seams were in the right
+places.
 
 What each one is actually blocked on — and, more importantly, which of the
 tool's current assumptions have never been tested — is enumerated in

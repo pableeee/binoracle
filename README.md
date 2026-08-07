@@ -44,14 +44,15 @@ reverse-engineering / native port):
 | Area | State |
 |---|---|
 | x86-16 real mode (Unicorn), MZ loader, near/far cdecl | ✅ working |
+| x86-32 flat (Unicorn), LE loader (DOS/4GW), cdecl32 + Watcom register ABI | ✅ working |
 | Named state (structs, words, arrays + elements, signed views) | ✅ working |
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
 | Basic-block sweep coverage (`cov`) | ✅ working |
 | State read/write tracing (`probe`) | ✅ working |
 | Whole-binary atlas (`map`) | ✅ working |
-| Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
-| Floating-point targets | not supported yet — but the emulator's x87 is now measured against silicon: basic arithmetic and condition codes bit-exact, transcendentals not ([gaps](docs/gaps.md)) |
+| Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
+| Float *state* (f32/f64 fixtures) | not supported ([G4](docs/gaps.md)) — though x87 arithmetic is now measured bit-exact against silicon, and the instructions that are not are refused rather than recorded |
 
 ## Install
 
