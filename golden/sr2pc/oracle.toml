@@ -102,6 +102,49 @@ slots = "ds:0xab89:u8[378]"
 spares = "ds:0xaa0a:u16"       # head of the loose-spares list
 active_car = "ds:0xaa02:u16"   # pointer to the active car; its value is at +0
 
+# --- the used-car spec table (SR2_DATA section 1), DS:0xa80c stride 0x14 ---
+# Above DGROUP's file-backed portion (which ends at 0x8810), so it is empty in
+# the image and a generator must install it — otherwise a sweep silently tests
+# zeros. Two views of the same table, because two routines index it
+# differently: `build_used_car` reads whole records from 0xa80c, and
+# `build_engine_power` wants byte +4 of each, so `weight_bytes[0x14*model]`
+# *is* that byte. Overlapping views are fine — a declaration is a lens, not an
+# allocation — but they are the same bytes and must not be seeded to disagree.
+spec_table = "ds:0xa80c:u8[320]"    # 16 records, whole
+weight_bytes = "ds:0xa810:u8[420]"  # 21 records, indexed at the weight byte
+
+# The body-mod support rows, 10 bytes per body from DS:0xbaac. Declared from
+# +2 because that is where build_engine_power indexes: word 0 = chop,
+# 2 = rear, 3 = front (the doc's row words +2/+6/+8). Also BSS-empty.
+bodymod_rows = "ds:0xbaae:u16[105]"
+
+# --- the garage heap: freelists and counters (build_used_car) ---
+car_tail = "ds:0xaa04:u16"    # tail cursor for the owned-car list
+car_free = "ds:0xaa06:u16"    # car freelist head
+car_live = "ds:0xaa08:u16"    # live car count
+part_free = "ds:0xaa0c:u16"   # part-node freelist head
+part_live = "ds:0xaa0e:u16"   # live part-node count
+
+# --- the LCG's 32-bit state (FUN_2a21_6180) ---
+# Declared so a case can seed it: a routine that rolls dice is only
+# reproducible if the dice are (B2).
+rng_lo = "ds:0x4a84:u16"
+rng_hi = "ds:0x4a86:u16"
+
+# Factory-new wear per slot, DS:0x478c..0x479a, written to each new part
+# node's +2. Image constants; no sweep varies them, but declaring them lets
+# `probe` account for the whole read set.
+factory_wear = "ds:0x478c:i16[8]"
+
+# build_engine_power's abandoned stack frame. 1001:c288/c28b store the full
+# 32-bit result into [bp-4]/[bp-2] and nothing clears it before `ret`, so with
+# SS == DS, sp = 0xff00 and one near argument (bp = 0xfefa) these are the
+# return value's halves. `ret_lo` must equal `ax` on every case — that
+# equality is what makes `ret_hi` believable, since the ABI hands back AX
+# alone and there is no `dx` column.
+ret_lo = "ds:0xfef6:u16"
+ret_hi = "ds:0xfef8:i16"
+
 # --- road projector camera (FUN_1dcb_062c and friends) ---
 a566 = "ds:0xa566:u16"     # camera height
 "9a56" = "ds:0x9a56:i16"   # horizon offset
@@ -319,6 +362,92 @@ out = ["ax:i16"]            # a reason code 0..6
 [fn.career_eligibility.emit]
 rust_const = "ELIGIBILITY_VECTORS"
 rust_elem = "i16"
+rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_c02c — `build_engine_power`: the engine power scalar and the car's
+# valuation. ONE near argument, a car-object pointer. Both call sites push a
+# 32-bit `10` first, but that constant belongs to the `power*13/10` division
+# *after* the call — only 2 bytes are popped, so it is not an argument.
+# (sr2pc's gearbox.rs doc comment says `(car, 10, 0)`; that reads one 32-bit
+# constant as two 16-bit arguments.)
+[struct.epw]
+base = "ds:0xe000"
+
+[struct.epw.fields]
+model = "0x0002:u16"        # packed used-car record id
+trans_ptr = "0x0006:u16"    # -> transmission node (ds:0xe050)
+engine_ptr = "0x0008:u16"   # -> engine node       (ds:0xe040)
+intake_ptr = "0x000a:u16"   # -> intake node       (ds:0xe060)
+carb_ptr = "0x000c:u16"     # -> carburettor node  (ds:0xe070)
+diff_ptr = "0x0020:u16"     # -> differential node (ds:0xe080)
+colour = "0x0023:i8"        # colour roll, rand(9) - 5; read as |v|
+mods = "0x0027:u8"          # high byte of the body-mod word at +0x26
+engine_wear = "0x0042:u16"  # engine node +2 — condition, 0..0x26ac
+engine_part = "0x0044:u16"  # engine node +4 — parts-catalog index
+trans_part = "0x0054:u16"
+intake_part = "0x0064:u16"
+carb_part = "0x0074:u16"
+diff_part = "0x0084:u16"
+
+[fn.build_engine_power]
+addr = "1001:c02c"
+call = "near-cdecl"
+generator = "generators/build_engine_power.py"
+args = ["car"]
+in = [
+    "car", "model", "engine_tier", "trans_tier", "intake_tier", "carb_tier",
+    "diff_tier", "weight", "colour", "wear",
+    "chop_src", "front_src", "rear_src",
+]
+out = ["ax:i16", "ret_lo", "ret_hi"]
+
+[fn.build_engine_power.emit]
+rust_const = "ENGINE_POWER_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_42aa — `build_used_car(model, price, existing)`, near-cdecl.
+#
+# The routine works entirely on near pointers: the car record is either the
+# `existing` argument or a node popped off the car freelist (DS:0xaa06), and
+# every part node comes off the part freelist (DS:0xaa0c). Both freelists are
+# ordinary DGROUP words, so the generator seeds them with addresses of its own
+# choosing and the whole heap becomes deterministic — the generator *is* the
+# allocator, and no real heap state is needed.
+[struct.usedcar]
+base = "ds:0xf000"
+
+[struct.usedcar.fields]
+# The ~0x2a-byte car record as words. Byte fields (+4 quality, +5 body class,
+# +0x14..+0x1b condition, +0x22, +0x23 appearance) show packed into theirs.
+rec = "0x0000:u16[21]"
+# Ten 8-byte part nodes at 0xf030, one per slot, in allocation order:
+#   0 trans(+0x06) 1 engine(+0x08) 2 intake(+0x0a) 3/4/5 carb(+0x0c/0x0e/0x10)
+#   6 tyres(+0x12) 7 exhaust(+0x1c) 8 muffler(+0x1e) 9 diff(+0x20)
+# Node words: +0 value, +2 wear, +4 catalog id, +6 next.
+nodes = "0x0030:u16[40]"
+
+[fn.build_used_car]
+addr = "1001:42aa"
+call = "near-cdecl"
+generator = "generators/build_used_car.py"
+args = ["model", "price", "existing"]
+in = [
+    "model", "price", "existing",
+    "profile", "body_class", "w4", "w5", "carbs",
+    "seed", "aa02_in", "aa04_in",
+]
+out = [
+    "ax:u16", "usedcar.rec", "usedcar.nodes",
+    "active_car", "car_tail", "car_free", "car_live",
+    "part_free", "part_live", "rng_lo", "rng_hi",
+]
+
+[fn.build_used_car.emit]
+rust_const = "BUILD_USED_CAR_VECTORS"
+rust_elem = "i32"
 rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
