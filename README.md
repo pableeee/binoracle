@@ -41,8 +41,8 @@ test (`tests/test_golden_sr2pc.py`).
 | x86-16 real mode (Unicorn), MZ loader, near/far cdecl | ✅ working |
 | Named state (structs, words, arrays + elements, signed views) | ✅ working |
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
-| `diff` / `shrink` against a live port shim | 🔜 M3 ([roadmap](docs/roadmap.md)) |
-| Basic-block sweep coverage | 🔜 M4 |
+| `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
+| Basic-block sweep coverage | 🔜 M4 ([roadmap](docs/roadmap.md)) |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
 
 ## Install
@@ -122,6 +122,31 @@ const SPEED_VECTORS: &[([i32; 26], [i32; 10])] = &[
     // … one row per swept case: (inputs, what the real binary did)
 ];
 ```
+
+## Live diff, and shrinking a failure
+
+A fixture proves the port matched at the cases swept when it was generated.
+To sweep as wide as you like — and to get a *small* failing case back — give
+binoracle a **shim**: a little binary your port provides that reads cases on
+stdin and answers with results ([protocol](docs/shim-protocol.md)).
+
+```
+$ binoracle diff add -n 200 --seed 1 --shim ./oracle-shim --stop-after 1 --shrink
+case #1:
+  sum: oracle=199 port=200
+  in: {'a': 195, 'b': 4}
+1/2 cases match — 1 divergent
+
+shrinking the first divergence...
+minimized in 2 round(s), 19 evaluations:
+  * a: 195 -> 100
+  * b: 4 -> 0
+```
+
+The random 2-field state that failed becomes the boundary case that explains
+why. On a real function with 26 correlated fields, that difference is the
+whole debugging session. `diff` exits non-zero on divergence, so it also
+works as a CI gate.
 
 ## Documentation
 

@@ -67,21 +67,41 @@ deletable — the honest negative-LOC proof. Actual deletion happens in sr2pc
 on its own schedule; until then those scripts remain the reference for any
 parity dispute.
 
-## M3 — Live diff + shrink (next)
+## M3 — Live diff + shrink ✅ tool side (2026-08-07)
 
 The first capability the predecessor never had.
 
-* `shim.py`: drive a port-provided shim per [shim-protocol.md](shim-protocol.md)
-* `binoracle diff`: oracle vs port over a sweep, per-variable divergence report
-* `binoracle shrink`: minimize a divergent case (per-field toward an identity
-  case, then binary search; generator `normalize()` keeps shrunk cases inside
-  the domain invariants — see `shrink.py`'s header for the full strategy)
+* `shim.py`: drives a port-provided shim per [shim-protocol.md](shim-protocol.md),
+  with protocol violations (refused header, non-JSON, dead process, an answer
+  carrying neither `out` nor `skip`) surfacing as `ShimError` rather than a
+  silent pass
+* `diff.py` / `binoracle diff`: oracle vs port over a sweep, per-variable
+  divergence report, `--stop-after` to bail out of a wholly-broken port.
+  Exits 1 on divergence, so it drops into CI
+* `shrink.py` / `binoracle shrink`: minimize a divergent case — zero each
+  field if that keeps the divergence, else binary-search the smallest
+  magnitude that does, repeating passes to a fixpoint; `normalize()` keeps
+  candidates inside the generator's domain
 
-**Exit criterion:** against sr2pc's real port, a deliberately introduced
-off-by-one in `Engine` is caught by `diff` and shrunk to a case a human
-reads at a glance.
+**Exit criterion — met for the tool:** a deliberately defective port is
+caught by `diff` and shrunk to a case a human reads at a glance. The test
+project is a hand-assembled 16-bit binary driven through real emulation
+against a real subprocess shim whose defect is `sum += 1 when a >= 100`;
+`shrink` reduces a random `{a: 195, b: 4}` divergence to exactly
+`{a: 100, b: 0}` — the threshold — in 19 evaluations
+(`tests/test_diff_shrink.py`). Because it needs no game data, this runs
+everywhere, unlike the golden fixtures.
 
-## M4 — Sweep coverage
+**Outstanding — the port-side half.** Validating against sr2pc's *real* port
+needs an `oracle-shim` binary in sr2pc, which is an sr2pc-side change:
+`Mover` (and `Mover::powertrain_step`) are `pub(crate)` inside `sr2-sdl`, so
+a shim there means either widening that visibility or hosting the shim
+inside the crate. `Engine` in `sr2-core` is already fully public. Not done
+here because it is a change to a different repository with its own
+correctness constraints; the protocol it must implement is specified in
+[shim-protocol.md](shim-protocol.md).
+
+## M4 — Sweep coverage (next)
 
 `binoracle cov`: UC_HOOK_BLOCK during the sweep, blocks-hit within the swept
 function; with Ghidra function bounds ingested

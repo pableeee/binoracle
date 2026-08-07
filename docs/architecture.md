@@ -112,6 +112,21 @@ replaces, so a shared seed reproduces their exact sequences. Nothing else in
 the run touches the RNG. Reproducibility is the product; treat the RNG
 discipline as ABI.
 
+## Fixtures vs. live diff
+
+Two ways to use the same oracle, with different reach:
+
+* **Emitted fixture** — proves the port matches at the cases swept when the
+  fixture was generated. Cheap, offline, lives in the port's test suite, no
+  binary needed at test time. This is the default.
+* **Live `diff`** — runs both sides on every case as it goes, so the sweep
+  can be as wide as you have patience for, and a divergence can be handed
+  straight to `shrink`. Needs the binary and a port shim.
+
+Fixtures are the regression net; diff is the debugging tool. `shrink` is why
+diff earns its keep: a random 26-field divergent state says *that* the port
+is wrong, the minimal case usually says *why*.
+
 ## Design decisions with scars attached
 
 These are inherited from the projects binoracle was extracted from; each one
@@ -144,22 +159,23 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `loaders/` | binary file → load-module bytes (`mz`, `flat`) |
 | `backends/` | the Backend protocol; `unicorn16` |
 | `abi/` | the Abi protocol; `cdecl16` (near + far) |
-| `runner.py` | the run loop; `MemView`/`RegionView` (what generators see) |
+| `runner.py` | `Runner` (evaluate one case) + the sweep loop; `MemView`/`RegionView` (what generators see) |
 | `fixture.py` | canonical JSONL fixture format |
 | `emit/` | fixture renderers; `rust` (const tables) |
 | `gen.py` | tiny stdlib for generator modules (`lcg16`) |
-| `cli.py` | `binoracle run/emit` (+ `diff/shrink/cov` stubs, M3/M4) |
-| `shim.py`, `shrink.py`, `cov.py` | M3/M4 surfaces, typed ahead of implementation |
+| `shim.py` | drives a port shim (docs/shim-protocol.md) |
+| `diff.py` | oracle vs port over a sweep; `Divergence`, `DiffReport` |
+| `shrink.py` | minimize a divergent case |
+| `cli.py` | `binoracle run/emit/diff/shrink` (+ `cov` stub, M4) |
+| `cov.py` | M4 surface, typed ahead of implementation |
 
 ## Growth axes (in intended order of arrival)
 
-1. **M3 — live diff + shrink** (`docs/shim-protocol.md`): the first
-   capability the predecessor scripts never had.
-2. **M4 — sweep coverage**: UC_HOOK_BLOCK over the swept function; unhit
+1. **M4 — sweep coverage**: UC_HOOK_BLOCK over the swept function; unhit
    blocks are the actionable "your generator never exercises this branch"
    list.
-3. **Second ABI** (Watcom register-calling is the realistic next customer).
-4. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
+2. **Second ABI** (Watcom register-calling is the realistic next customer).
+3. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
    binaries are the obvious candidate, likely arriving together with the
    reference-build backend).
 

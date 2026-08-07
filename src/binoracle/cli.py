@@ -2,9 +2,11 @@
 
     binoracle run    <fn> [-n N] [--seed S]                 sweep + summary
     binoracle emit   <fn> [--format rust|jsonl] [-o FILE]   sweep + render fixture
-    binoracle diff   <fn> --shim CMD                        (M3) live port comparison
-    binoracle shrink <fn> --case JSON --shim CMD            (M3) minimize divergence
+    binoracle diff   <fn> --shim CMD [--shrink]             live port comparison
+    binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
     binoracle cov    <fn>                                   (M4) block coverage
+
+`diff` exits 1 when the port disagrees with the binary, so it drops into CI.
 
 All commands take `-c/--config` (default: ./oracle.toml).
 """
@@ -15,6 +17,58 @@ import argparse
 import sys
 
 from . import __version__, config, emit, runner
+
+
+def _diff(cfg, args) -> int:
+    """Exit 0 when the port matches, 1 when it doesn't — CI-usable."""
+    from . import diff as diff_mod
+    from .shim import Shim, ShimError
+
+    run = runner.Runner(cfg, args.fn)
+    try:
+        with Shim(args.shim) as shim:
+            report = diff_mod.run(run, shim, n=args.n, seed=args.seed,
+                                  stop_after=args.stop_after)
+            for d in report.divergences[:args.max_report]:
+                print(d.describe())
+            hidden = len(report.divergences) - args.max_report
+            if hidden > 0:
+                print(f"... and {hidden} more (raise --max-report to see them)")
+            print(report.summary())
+
+            if args.shrink and report.divergences:
+                from . import shrink as shrink_mod
+                print("\nshrinking the first divergence...")
+                result = shrink_mod.shrink(run, shim, report.divergences[0].case,
+                                           opened=True)
+                print(result.describe())
+    except ShimError as e:
+        print(f"shim error: {e}", file=sys.stderr)
+        return 2
+    return 0 if report.ok else 1
+
+
+def _shrink(cfg, args) -> int:
+    import json
+
+    from . import shrink as shrink_mod
+    from .shim import Shim, ShimError
+
+    run = runner.Runner(cfg, args.fn)
+    case = json.loads(args.case)
+    try:
+        with Shim(args.shim) as shim:
+            result = shrink_mod.shrink(run, shim, case, max_rounds=args.max_rounds)
+    except ShimError as e:
+        print(f"shim error: {e}", file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(f"{e}", file=sys.stderr)
+        return 2
+    print(result.describe())
+    print("\nminimal case:")
+    print(json.dumps(result.case, separators=(",", ": "), sort_keys=True))
+    return 0
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
@@ -38,21 +92,41 @@ def main(argv: list[str] | None = None) -> int:
     p_emit.add_argument("--format", choices=["rust", "jsonl"], default="rust")
     p_emit.add_argument("-o", "--out", help="output file (default stdout)")
 
-    for name, milestone in (("diff", "M3"), ("shrink", "M3"), ("cov", "M4")):
-        p = sub.add_parser(name, help=f"({milestone}, not yet implemented)")
-        _add_common(p)
-        p.add_argument("--shim", help="port shim command (docs/shim-protocol.md)")
-        p.add_argument("--case", help="failing case as JSON (shrink)")
+    p_diff = sub.add_parser("diff", help="compare the oracle against a live port")
+    _add_common(p_diff)
+    p_diff.add_argument("--shim", required=True,
+                        help="port shim command (docs/shim-protocol.md)")
+    p_diff.add_argument("--max-report", type=int, default=10,
+                        help="divergences to print in full (default 10)")
+    p_diff.add_argument("--stop-after", type=int,
+                        help="end the sweep after this many divergences")
+    p_diff.add_argument("--shrink", action="store_true",
+                        help="also minimize the first divergence")
+
+    p_shrink = sub.add_parser("shrink", help="minimize a divergent case")
+    _add_common(p_shrink)
+    p_shrink.add_argument("--shim", required=True, help="port shim command")
+    p_shrink.add_argument("--case", required=True,
+                          help="the divergent case, as a JSON object")
+    p_shrink.add_argument("--max-rounds", type=int, default=8)
+
+    p_cov = sub.add_parser("cov", help="(M4, not yet implemented)")
+    _add_common(p_cov)
 
     args = ap.parse_args(argv)
 
-    if args.cmd in ("diff", "shrink", "cov"):
-        milestone = "M4" if args.cmd == "cov" else "M3"
-        print(f"binoracle {args.cmd}: not implemented yet ({milestone} — "
-              f"see docs/roadmap.md)", file=sys.stderr)
+    if args.cmd == "cov":
+        print("binoracle cov: not implemented yet (M4 — see docs/roadmap.md)",
+              file=sys.stderr)
         return 2
 
     cfg = config.load(args.config)
+
+    if args.cmd == "diff":
+        return _diff(cfg, args)
+    if args.cmd == "shrink":
+        return _shrink(cfg, args)
+
     fx = runner.run(cfg, args.fn, n=args.n, seed=args.seed)
 
     if args.cmd == "run":

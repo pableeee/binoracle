@@ -54,9 +54,13 @@ fixtures the reimplementation is tested against. Start with
   for changes touching runner/abi/state/emit, so run them for real.
 - Python ≥ 3.10 (uses `tomli` fallback below 3.11). Plain stdlib +
   unicorn; don't add dependencies casually.
-- `shim.py` / `shrink.py` / `cov.py` raise on import by design — they're
-  typed surfaces for M3/M4. Implementing one means also flipping its CLI
-  stub in `cli.py` and its roadmap entry.
+- `cov.py` raises on import by design — a typed surface for M4. Implementing
+  it means also flipping its CLI stub in `cli.py` and its roadmap entry.
+- diff/shrink tests use a synthetic project (`tests/conftest.py`: a
+  hand-assembled binary + toml + generator in a tmp dir) and a mock shim
+  (`tests/shims/adder_shim.py`) with switchable defects. Keep them
+  game-data-free so they run everywhere — they are the only end-to-end
+  coverage a contributor without an sr2pc checkout can run.
 - The sr2pc scripts this tool descends from
   (`sr2pc/tools/oracle/{sr2emu,check_powertrain_step}.py`) stay untouched in
   sr2pc until M2's deletion criterion; they are the reference for any parity

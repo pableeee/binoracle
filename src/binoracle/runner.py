@@ -81,36 +81,69 @@ def load_generator(path: Path):
     return mod
 
 
-def run(cfg: Config, fn_name: str, n: int, seed: int) -> Fixture:
-    fn = cfg.fn(fn_name)
-    if fn.generator is None:
-        raise ValueError(f"[fn.{fn_name}] has no generator declared")
+class Runner:
+    """A loaded target ready to evaluate cases one at a time.
 
-    target = cfg.load_target()
-    state = cfg.state_map(target)
-    backend = backends.make(cfg, target)
-    mem = MemView(backend, state, cfg.regions)
-    gen = load_generator(fn.generator)
+    `run()` uses it for sweeps; `diff`/`shrink` need it to re-evaluate
+    arbitrary (including mutated) cases against the oracle.
+    """
 
-    setup_data: dict[str, Any] = {}
-    if hasattr(gen, "setup"):
-        setup_data = gen.setup(mem) or {}
-    backend.snapshot()
+    def __init__(self, cfg: Config, fn_name: str) -> None:
+        self.cfg = cfg
+        self.fn = cfg.fn(fn_name)
+        if self.fn.generator is None:
+            raise ValueError(f"[fn.{fn_name}] has no generator declared")
 
-    apply_case = getattr(gen, "apply", None)
-    rng = random.Random(seed)
-    rows: list[tuple[dict, dict]] = []
-    for case in gen.cases(rng, n):
-        backend.reset()
-        if apply_case is not None:
-            apply_case(mem, case)
+        self.target = cfg.load_target()
+        self.state = cfg.state_map(self.target)
+        self.backend = backends.make(cfg, self.target)
+        self.mem = MemView(self.backend, self.state, cfg.regions)
+        self.gen = load_generator(self.fn.generator)
+        self._apply = getattr(self.gen, "apply", None)
+
+        self.setup_data: dict[str, Any] = {}
+        if hasattr(self.gen, "setup"):
+            self.setup_data = self.gen.setup(self.mem) or {}
+        self.backend.snapshot()
+        self.evaluations = 0
+
+    def normalize(self, case: dict) -> dict:
+        """Re-derive a generator's dependent fields, if it declares how.
+
+        Mutating one field of a case can violate invariants the generator
+        maintains (rpm = ratio * speed, and so on); a case outside the domain
+        can diverge for reasons that cannot occur in the real program. A
+        generator that exports `normalize` gets shrunk cases put back inside
+        its domain after every mutation.
+        """
+        fn = getattr(self.gen, "normalize", None)
+        return dict(fn(dict(case))) if fn is not None else case
+
+    def eval(self, case: dict) -> dict:
+        """Run one case against the oracle; return its `out` variables."""
+        self.backend.reset()
+        if self._apply is not None:
+            self._apply(self.mem, case)
         else:
             for name, value in case.items():
-                mem.set(name, value)
-        result = backend.call(fn)
-        out = {name: (result if name == "ax" else state.read(backend, name))
-               for name in fn.out}
-        rows.append((case, out))
+                self.mem.set(name, value)
+        result = self.backend.call(self.fn)
+        self.evaluations += 1
+        return {name: (result if name == "ax" else self.state.read(self.backend, name))
+                for name in self.fn.out}
+
+    def cases(self, n: int, seed: int):
+        """The generator's cases, drawn lazily (see RNG discipline, B2)."""
+        return self.gen.cases(random.Random(seed), n)
+
+
+def run(cfg: Config, fn_name: str, n: int, seed: int) -> Fixture:
+    runner = Runner(cfg, fn_name)
+    fn, setup_data = runner.fn, runner.setup_data
+
+    rows: list[tuple[dict, dict]] = []
+    for case in runner.cases(n, seed):
+        rows.append((case, runner.eval(case)))
 
     meta = {
         "binoracle": FORMAT_VERSION,

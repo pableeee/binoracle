@@ -1,9 +1,11 @@
-# The shim protocol (M3 — spec ahead of implementation)
+# The shim protocol
 
-> Status: this documents the protocol `binoracle diff` and `binoracle shrink`
-> will speak. The tool side is not implemented yet (see
-> [roadmap](roadmap.md)); the spec exists now so a port can grow its shim
-> whenever convenient, and so the design is reviewable before it hardens.
+> Status: implemented on the tool side (`binoracle.shim`, used by `diff` and
+> `shrink`). This document is normative — code implements it, not the other
+> way around, and protocol changes edit this file first.
+>
+> A worked mock implementation, defects and all, lives in
+> `tests/shims/adder_shim.py`.
 
 ## What a shim is
 
@@ -84,6 +86,32 @@ EOF on stdin means the run is over; exit 0.
 ## What `diff` reports
 
 For each divergent case: the case, both `out` rows, and the per-variable
-delta — then, if `shrink` is invoked, the minimal divergent case
-(docs/architecture.md and `shrink.py` describe the strategy and its
-`normalize()` dependency).
+delta — then, if `--shrink` is passed, the minimal divergent case.
+
+```
+$ binoracle diff add -n 200 --seed 1 --shim ./oracle-shim --stop-after 1 --shrink
+case #1:
+  sum: oracle=199 port=200
+  in: {'a': 195, 'b': 4}
+1/2 cases match — 1 divergent
+
+shrinking the first divergence...
+minimized in 2 round(s), 19 evaluations:
+  * a: 195 -> 100
+  * b: 4 -> 0
+```
+
+`diff` exits 0 when everything matches, 1 on divergence, 2 on a shim error —
+so it works as a CI gate.
+
+## Protocol violations
+
+These are errors, never silent passes:
+
+| Shim behaviour | Result |
+|---|---|
+| Header reply without `ok: true` | `ShimError` ("refused the header") |
+| Non-JSON, or a non-object, on stdout | `ShimError` |
+| Exits or closes stdout mid-run | `ShimError`, reporting the exit status |
+| Answer with neither `out` nor `skip` | `ShimError` |
+| Answer omitting one of the `out` variables | counted as a **divergence** — silence is not agreement |
