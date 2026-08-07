@@ -51,7 +51,7 @@ reverse-engineering / native port):
 | State read/write tracing (`probe`) | ✅ working |
 | Whole-binary atlas (`map`) | ✅ working |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
-| Floating-point targets | not supported, and the emulator's FP fidelity is unverified ([gaps](docs/gaps.md)) |
+| Floating-point targets | not supported yet — but the emulator's x87 is now measured against silicon: basic arithmetic and condition codes bit-exact, transcendentals not ([gaps](docs/gaps.md)) |
 
 ## Install
 

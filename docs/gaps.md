@@ -168,34 +168,72 @@ to prevent — the same failure `cov` was built to expose, one level up.
 * a baseline file, so CI can fail on a regression rather than only on an
   outright divergence.
 
+### G8 — Nothing refuses a function the backend cannot oracle
+
+**U1** established that a subset of x87 is untrustworthy on this backend.
+That subset is currently a Python `set` in a test file. No code consults it.
+
+Which means a swept function whose path executes `fsin` would be recorded,
+emitted, committed, and used as a specification, with the tool reporting a
+clean run. This is precisely the silent-wrong-answer failure mode the project
+exists to prevent — the same shape as B6's silent garbage AX, one layer up.
+
+The check is cheap and both halves already have a home. `cov` disassembles a
+function statically; a denylisted opcode anywhere in its CFG is a warning at
+config-load time. `probe` traces what actually executed; a denylisted opcode
+on a *reached* path is a hard error on the run that reached it. Static
+catches it early and may over-warn on unreachable blocks; dynamic is exact
+but only for paths a sweep took. Both, reported separately, is the honest
+answer — the same treatment `cov` gives indirect branches.
+
+**Closed when:** the backend declares which instructions it cannot execute
+faithfully, `run`/`emit` refuse a sweep that reached one, `cov` reports
+denylisted opcodes in unreached blocks as a caveat on the fixture, and the
+refusal is tested against a synthetic function built to contain one.
+
 ---
 
 ## Unverified assumptions
 
-### U1 — That the emulator's floating-point arithmetic is correct
+### U1 — That the emulator's floating-point arithmetic is correct — ✅ measured, and the answer is *partly*
 
-**No function binoracle has ever swept contains a floating-point
-instruction.** Every fixture in existence, both golden targets, the entire
-synthetic test suite: integer only.
+**Measured 2026-08-07** (Unicorn 2.1.4, x86-64 host) against the host FPU,
+4088 operand triples covering denormals, infinities, NaNs and rounding
+boundaries. Enforced by `tests/test_x87_fidelity.py`; the reference is a
+native C program (`tests/x87/reference.c`) executing the same instruction
+sequences on silicon and storing every result with `FSTP m80`, so no output
+rounding can hide a disagreement.
 
-So the tool's foundational claim — *the emulator executing the original
-machine code is ground truth* — has never been tested outside integer
-arithmetic. For integers it is close to unfalsifiable: addition has one
-answer and an emulator either produces it or is visibly broken. Floating
-point is a large specification with a lot of fine print, implemented to
-varying fidelity, and x87's 80-bit internal format is a corner emulators are
-known to approximate.
+The reference deliberately is **not** Python floats. x87 keeps 80-bit
+intermediates, so disagreeing with double arithmetic is x87 being x87; only
+silicon settles the question.
 
-If Unicorn's x87 is not bit-accurate, binoracle applied to a float target is
-not an oracle. It is an efficient way to generate and permanently commit
-wrong fixtures, with a golden test guarding their wrongness.
+| | result |
+|---|---|
+| `fadd` `fsub` `fmul` `fdiv` `fsqrt` `frndint`, and an 80-bit `a*b+c` chain | **bit-exact, 0/4088** |
+| Condition codes C0/C2/C3 and TOP after `fcom` `fucompp` `fcompp` `ftst` `fxam` | **exact, 0 disagreements** |
+| `fscale` | exact on every finite operand; NaN *payload* differs (1/4088) |
+| `fpatan` `fyl2x` | ~1–2 ULP at f64 for ordinary values; **special cases wrong** (`fyl2x(0)` → 0, silicon gives −∞) |
+| `fsin` `fcos` `f2xm1` `fprem` | **diverge even after rounding to f32**; `fprem` is functionally broken |
+| Exception flags PE, C1, IE, DE, ZE | unreliable, including on operations whose values are exact |
 
-**This is the one gap that invalidates results rather than blocking them.**
+The transcendental failure has a clear shape: Unicorn evaluates at roughly
+double precision and widens, leaving ~12 mantissa bits zero.
 
-**Closed when:** a spike runs a representative vector of `fld`/`fmul`/`fdiv`/
-`fsqrt`/comparison/transcendental operations through Unicorn and against the
-host FPU, and reports bit-level agreement or the exact shape of the
-disagreement. Cheap, and it gates everything downstream of **G4**.
+**What this means.** The premise holds for the arithmetic 3D and physics code
+is actually built from, which is the result that matters — and control flow
+is faithful, which is the result that matters second, because a wrong
+condition code is a wrong branch rather than a wrong digit. It does not hold
+for transcendentals, and it does not hold for the status word's exception
+flags.
+
+So a float target is **conditionally** oracle-able, and the condition is
+mechanical enough to enforce. That enforcement does not exist — see **G8**.
+
+Two things this did not settle: whether the same holds in x86-16 mode (not
+measured; no float target needs it yet), and whether `fldcw` to 53-bit or
+24-bit precision control is honoured faithfully, which matters because a
+Watcom-era binary may set it at startup.
 
 ### U2 — That the read-hook corruption is specific to x86-16
 
@@ -314,9 +352,14 @@ CARMA.EXE — MZ/LE, DOS/4GW, Watcom C, no packer
 It is a BRender 1.x title built for **floating-point**, not fixed-point
 scalars — the code object is dense with `fld`/`fmul`/`fstp`/`fxch`. That is
 what promoted U1 from a theoretical concern to the gating question for a
-32-bit milestone: the first realistic non-segmented DOS target is also a
-target the tool cannot currently produce trustworthy answers for, and nobody
-knew that until someone looked.
+32-bit milestone, and prompted the measurement that answered it.
+
+Which is the argument for keeping this file. U1 sat unexamined for as long as
+every target happened to be integer-only; it took half a day to settle once
+asked, and the answer was neither of the two everyone assumes — not "the
+emulator is fine" and not "emulation can't be trusted", but a specific,
+enforceable line through the instruction set, plus a new capability gap (G8)
+that only exists because the question got an answer.
 
 No Carmageddon data lives in this repository (B3). The measurements above
 were taken from a local install and are reproducible from any copy.

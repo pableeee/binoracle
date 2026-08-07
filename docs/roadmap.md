@@ -380,8 +380,16 @@ That is the honest state of a project that had no denominator a day ago.
 The capability gaps below are enumerated with their closure criteria in
 [gaps.md](gaps.md), alongside the *unverified assumptions* — the things the
 tool behaves as though it knows and nobody has checked. Those do not appear
-in this list because they aren't features; U1 (emulator float fidelity) gates
-the first two items and is a half-day spike, not a milestone.
+in this list because they aren't features.
+
+U1 (emulator float fidelity) was the gate on any float target and is now
+**measured**: `fadd`/`fsub`/`fmul`/`fdiv`/`fsqrt`/`frndint` and 80-bit
+accumulation chains are bit-exact against silicon, x87 condition codes are
+exact so control flow is faithful, and `fsin`/`fcos`/`f2xm1`/`fprem` are not
+trustworthy even at f32 store width (`tests/test_x87_fidelity.py`). A float
+target is therefore conditionally oracle-able — the condition being G8,
+refusing a function whose swept path reaches an instruction the backend
+cannot execute faithfully.
 
 * **Watcom register-calling ABI** — the realistic next customer for DOS
   targets. Blocked on gaps G3 and U3.
