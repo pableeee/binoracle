@@ -50,6 +50,17 @@ seg = 0x3726          # real segment
 Generators reach them as `mem.region("course").write_u16(off, v)` /
 `.write_words(off, values)`.
 
+A region name is also a **location kind** in `[words]` and `[struct.*]`, so
+state living outside DGROUP can be a named variable like any other:
+
+```toml
+strip = "course:0x4e62:u16[370]"   # 0x3726 * 16 + 0x4e62
+```
+
+Prefer that over spelling the same address as `lin:0x3c0c2`: the segment is
+already written down once, and a hard-coded linear address goes stale
+silently if it ever moves.
+
 ## `[struct.<name>]` — named structured state
 
 ```toml
@@ -99,7 +110,11 @@ emitters and (M3) the diff all see the declared view.
 [words]
 a9c6      = "ds:0xa9c6:u16"       # location : type
 shift_rpm = "ds:0x9706:i16"
+strip     = "course:0x4e62:u16[370]"   # a named [region.*], not DGROUP
 ```
+
+Locations are `ds:0x…` (offset into DGROUP), `<region>:0x…` (offset into a
+declared `[region.*]` segment) or `lin:0x…` (absolute linear escape hatch).
 
 Naming convention is yours; sr2pc names words by their DGROUP offset (so
 they cross-reference `docs/sr2-symbols.md`) and gives friendly names only

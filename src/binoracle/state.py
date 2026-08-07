@@ -27,7 +27,15 @@ diffs, emitters) sees the same value.
 Location grammar (the part before the type):
 
     ds:0xNNNN        offset into DGROUP (resolved against target layout)
+    <region>:0xNNNN  offset into a named [region.*] segment
     lin:0xNNNNN      absolute linear address (escape hatch)
+
+A region form exists because not all state is in DGROUP: SR2's course arrays
+live in a segment of their own, already declared once as `[region.course]`
+for generators to write. Naming a variable inside it keeps that declaration
+the single place the segment is written down — spelling the same address as
+`lin:0x3c0c2` would hard-code a paragraph the config already knows and go
+stale silently if the segment ever moved.
 
 Struct fields declare only their offset ("0x0e:u16"); the base comes from the
 struct's own `base` declaration.
@@ -100,17 +108,24 @@ def parse_type(spec: str) -> VarType:
     return VarType(kind == "i", elem_size, dims, is_float=kind == "f")
 
 
-def parse_loc(spec: str, dgroup_lin: int, flat: bool = False) -> int:
+def parse_loc(spec: str, dgroup_lin: int, flat: bool = False,
+              regions: dict[str, int] | None = None) -> int:
     """"ds:0xa1e4" -> dgroup_lin + 0xa1e4; "lin:0x46096" -> 0x46096.
+
+    A leading name that is neither `ds` nor `lin` is looked up in the declared
+    `[region.*]` segments: "course:0x4e62" -> 0x3726 * 16 + 0x4e62.
 
     On a flat target `ds:` is refused rather than silently resolving against
     `dgroup_lin = 0`. Adding zero would "work", produce plausible addresses,
     and quietly encode a segmented mental model into a config that has no
     segments — the kind of wrong that surfaces as unexplainable fixtures.
+    Regions are paragraph-based and refused for the same reason.
     """
+    regions = regions or {}
     kind, _, off = spec.partition(":")
     if not off:
-        raise ValueError(f"bad location spec {spec!r} (want 'ds:0x…' or 'lin:0x…')")
+        raise ValueError(f"bad location spec {spec!r} (want 'ds:0x…', "
+                         f"'<region>:0x…' or 'lin:0x…')")
     value = int(off, 16)
     if kind == "ds":
         if flat:
@@ -121,7 +136,14 @@ def parse_loc(spec: str, dgroup_lin: int, flat: bool = False) -> int:
         return dgroup_lin + value
     if kind == "lin":
         return value
-    raise ValueError(f"bad location kind {kind!r} in {spec!r}")
+    if kind in regions:
+        if flat:
+            raise ValueError(
+                f"{spec!r}: a region is a real-mode segment, and this target "
+                f"is flat (arch = 'x86-32') — use 'lin:0x…'.")
+        return regions[kind] * 16 + value
+    known = ", ".join(["ds", "lin", *sorted(regions)])
+    raise ValueError(f"bad location kind {kind!r} in {spec!r} (have: {known})")
 
 
 def _flatten(value) -> list:
@@ -150,15 +172,17 @@ class StateMap:
         self._vars[name] = Var(name, lin, ty)
 
     def add_word(self, name: str, spec: str, dgroup_lin: int,
-                 flat: bool = False) -> None:
+                 flat: bool = False,
+                 regions: dict[str, int] | None = None) -> None:
         """Declare a loose variable: "ds:0xa9c6:i16"."""
         loc, _, ty = spec.rpartition(":")
-        self.add(name, parse_loc(loc, dgroup_lin, flat), parse_type(ty))
+        self.add(name, parse_loc(loc, dgroup_lin, flat, regions), parse_type(ty))
 
     def add_struct(self, sname: str, base_spec: str, fields: dict[str, str],
-                   dgroup_lin: int, flat: bool = False) -> None:
+                   dgroup_lin: int, flat: bool = False,
+                   regions: dict[str, int] | None = None) -> None:
         """Declare `sname.field` for each field: {"speed": "0x00:u16", …}."""
-        base = parse_loc(base_spec, dgroup_lin, flat)
+        base = parse_loc(base_spec, dgroup_lin, flat, regions)
         for fname, fspec in fields.items():
             off_s, _, ty_s = fspec.partition(":")
             self.add(f"{sname}.{fname}", base + int(off_s, 16), parse_type(ty_s))

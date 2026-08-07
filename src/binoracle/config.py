@@ -96,9 +96,11 @@ class Config:
         sm = StateMap()
         flat = self.target.layout.flat
         for name, spec in self.words.items():
-            sm.add_word(name, spec, target.dgroup_lin, flat=flat)
+            sm.add_word(name, spec, target.dgroup_lin, flat=flat,
+                        regions=self.regions)
         for sname, (base, fields) in self.structs.items():
-            sm.add_struct(sname, base, fields, target.dgroup_lin, flat=flat)
+            sm.add_struct(sname, base, fields, target.dgroup_lin, flat=flat,
+                          regions=self.regions)
         return sm
 
     def abi(self, fn: FnCfg | None = None):

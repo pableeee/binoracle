@@ -58,6 +58,29 @@ def test_parse_loc():
         parse_loc("0x10", dgroup_lin=0)
 
 
+def test_parse_loc_regions():
+    regions = {"course": 0x3726}
+    assert parse_loc("course:0x4e62", dgroup_lin=0x100,
+                     regions=regions) == 0x3726 * 16 + 0x4E62
+    # An undeclared region names itself in the error, alongside what is known.
+    with pytest.raises(ValueError, match="have: ds, lin, course"):
+        parse_loc("bank:0x10", dgroup_lin=0, regions=regions)
+    # Segments do not exist on a flat target, so a region there is refused
+    # rather than resolved against a paragraph that means nothing.
+    with pytest.raises(ValueError, match="flat"):
+        parse_loc("course:0x10", dgroup_lin=0, flat=True, regions=regions)
+
+
+def test_region_variable_reads_back():
+    sm = StateMap()
+    sm.add_word("strip", "course:0x0004:u16[2]", dgroup_lin=0x1000,
+                regions={"course": 0x10})
+    mem = FakeMem()
+    sm.write(mem, "strip", [7, 9])
+    assert sm.var("strip").lin == 0x10 * 16 + 4
+    assert sm.read(mem, "strip") == [7, 9]
+
+
 def test_scalar_roundtrip_and_sign():
     sm = StateMap()
     sm.add_word("u", "ds:0x10:u16", dgroup_lin=0)
