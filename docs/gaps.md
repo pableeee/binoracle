@@ -287,7 +287,7 @@ limitation on other architectures for no reason.
 **Closed when:** the elimination table is re-run per backend, and its result
 recorded here per (arch, Unicorn version) rather than asserted globally.
 
-### U3 — That a wrong calling convention announces itself
+### U3 — That a wrong calling convention announces itself — ✅ closed
 
 B6 exists because the predecessor silently returned AX from runs that
 faulted or ran away. `call()` now raises unless execution reaches the
@@ -303,10 +303,37 @@ it was inherited from a working harness. The moment a second one exists, ABI
 selection becomes an unchecked assumption sitting directly upstream of every
 recorded fixture.
 
-**Closed when:** convention selection is *determined* rather than declared —
-`probe` can do it, by calling with distinguishable sentinel values in
-registers and on the stack and reporting which locations the callee actually
-reads — and a mismatch between the determined and declared convention warns.
+**Closed by** `abicheck.py` / `binoracle abi`, and by liveness rather than
+the sentinel-value scheme this entry proposed. Sentinels need the function to
+have an observable output that depends on the argument; liveness needs
+nothing — **a register read before it is written is an incoming argument, and
+nothing else can explain the read.** The same ordered trace resolves stack
+arguments from frame-relative reads above the return address.
+
+Three ways to get a false verdict, each handled and each pinned by a test:
+
+* `push ebx` reads EBX and is preservation, not use — and EBX is *both*
+  callee-saved and Watcom's third argument register, so identity cannot
+  separate them. Push/pop pairing can.
+* `xor eax, eax` is encoded as a read of EAX and is a write of zero.
+* `add eax, edx` reads EAX *and* writes it; EAX is still an argument.
+  Subtracting an instruction's writes from its reads loses exactly the case a
+  register convention is made of.
+
+`binoracle abi` exits 1 on a contradiction; `run`/`emit` take `--check-abi`
+to refuse the sweep. Opt-in, because the check costs its own traced run and
+the common case is a convention already settled.
+
+**What the survey found, and what it means for G3.** Classifying all 129
+direct call targets in Carmageddon: 36% register, 22% stack, 25% *both*
+(Watcom's first four arguments in registers with the rest pushed), 17% no
+arguments. **This build mixes conventions within one binary.** Per-function
+resolution is therefore not a convenience — a single config-wide convention
+would be wrong for at least a fifth of any real Watcom target, silently.
+
+**What it still cannot see:** an argument read only on a path no case
+executed. Reported as a caveat with the block count, never folded into the
+verdict (B8).
 
 ### U4 — That "the port matched" is a yes/no question
 

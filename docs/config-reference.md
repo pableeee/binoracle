@@ -122,7 +122,9 @@ where the port has one.
 > every sentinel and budget check passes. Verified on real machine code:
 > Carmageddon's `FUN_000d24b5` matches its predicted behaviour on 500/500
 > cases as `cdecl32` and returns a clean, silent, wrong answer as
-> `watcall32`. See gaps.md U3.
+> `watcall32`. Run `binoracle abi <fn>` to determine it from the binary
+> instead of asserting it, or sweep with `--check-abi` to have the
+> contradiction refuse the run. See gaps.md U3.
 
 ### `[fn.<name>.emit]`
 

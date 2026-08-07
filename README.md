@@ -50,6 +50,7 @@ reverse-engineering / native port):
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
 | Basic-block sweep coverage (`cov`) | ✅ working |
 | State read/write tracing (`probe`) | ✅ working |
+| Calling-convention determination (`abi`) | ✅ working |
 | Whole-binary atlas (`map`) | ✅ working |
 | Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
 | Float *state* (f32/f64 fixtures) | not supported ([G4](docs/gaps.md)) — though x87 arithmetic is now measured bit-exact against silicon, and the instructions that are not are refused rather than recorded |

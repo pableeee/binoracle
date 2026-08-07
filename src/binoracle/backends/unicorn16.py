@@ -75,6 +75,21 @@ class Unicorn16Backend:
 
         self._trace = self.uc.hook_add(UC_HOOK_CODE, hook)
 
+    def trace_ordered(self, sink: list) -> None:
+        """Record executed instruction addresses **in order**.
+
+        `trace_instructions` collects a set, which is all coverage needs.
+        Determining a calling convention needs the sequence: "read before
+        written" is a statement about order, and a set cannot express it.
+        Optional part of the Backend protocol, like its unordered sibling.
+        """
+        from unicorn import UC_HOOK_CODE
+
+        def hook(uc, address, size, user_data):
+            sink.append(address)
+
+        self._ordered = self.uc.hook_add(UC_HOOK_CODE, hook)
+
     def trace_writes(self, on_write) -> None:
         """Report every data write: `on_write(address, size, site)`, where
         `site` is the linear address of the instruction responsible.

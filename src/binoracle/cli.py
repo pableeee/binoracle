@@ -6,9 +6,11 @@
     binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
     binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
     binoracle probe  <fn> [-n N] [--seed S]                 state read/written
+    binoracle abi    <fn> [-n N] [--seed S]                 determine the convention
     binoracle map    [-o FILE]                              whole-binary atlas
 
 `diff` exits 1 when the port disagrees with the binary, so it drops into CI.
+`abi` exits 1 when the binary contradicts the declared calling convention.
 
 All commands take `-c/--config` (default: ./oracle.toml).
 """
@@ -131,6 +133,20 @@ def _curated_names(path) -> dict[int, str]:
     return names
 
 
+def _add_abi_check(p: argparse.ArgumentParser) -> None:
+    """Opt-in, because determining the convention costs a traced re-run.
+
+    Not on by default: the check needs its own short sweep with an
+    instruction hook, and making every `run` pay for it would be a tax on the
+    common case where the convention is already settled. Cheap insurance the
+    first time a function is swept, and the first thing to try when a fixture
+    looks wrong for no reason.
+    """
+    p.add_argument("--check-abi", action="store_true",
+                   help="verify the declared calling convention against the "
+                        "binary before sweeping, and refuse on a contradiction")
+
+
 def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("fn", help="function name ([fn.<name>] in oracle.toml)")
     p.add_argument("-c", "--config", default="oracle.toml")
@@ -146,11 +162,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="sweep the oracle, print a summary")
     _add_common(p_run)
+    _add_abi_check(p_run)
 
     p_emit = sub.add_parser("emit", help="sweep the oracle, render the fixture")
     _add_common(p_emit)
     p_emit.add_argument("--format", choices=["rust", "jsonl"], default="rust")
     p_emit.add_argument("-o", "--out", help="output file (default stdout)")
+    _add_abi_check(p_emit)
 
     p_diff = sub.add_parser("diff", help="compare the oracle against a live port")
     _add_common(p_diff)
@@ -181,6 +199,11 @@ def main(argv: list[str] | None = None) -> int:
     p_map.add_argument("--seeds", help="override [map].seeds")
     p_map.add_argument("--title", default="Data map")
 
+    p_abi = sub.add_parser("abi", help="determine the calling convention from "
+                                       "the binary, and check the declaration")
+    _add_common(p_abi)
+    p_abi.set_defaults(n=8)
+
     p_probe = sub.add_parser("probe", help="which state the function reads/writes")
     _add_common(p_probe)
     p_probe.add_argument("--stack-window", type=lambda s: int(s, 0),
@@ -194,6 +217,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "map":
         return _map(cfg, args)
+
+    if args.cmd == "abi":
+        from . import abicheck
+        try:
+            finding = abicheck.determine(cfg, args.fn, n=args.n, seed=args.seed)
+        except RuntimeError as e:
+            print(f"{e}", file=sys.stderr)
+            return 2
+        print(finding.report())
+        return 0 if finding.agrees else 1
 
     if args.cmd == "probe":
         from . import probe as probe_mod
@@ -220,6 +253,22 @@ def main(argv: list[str] | None = None) -> int:
         return _diff(cfg, args)
     if args.cmd == "shrink":
         return _shrink(cfg, args)
+
+    if getattr(args, "check_abi", False):
+        from . import abicheck
+        try:
+            finding = abicheck.check(cfg, args.fn, n=8, seed=args.seed)
+        except abicheck.AbiMismatch as e:
+            print(f"{e}", file=sys.stderr)
+            return 2
+        except RuntimeError as e:
+            print(f"cannot check the calling convention: {e}", file=sys.stderr)
+            return 2
+        if not finding.complete:
+            print(f"note: the convention check saw "
+                  f"{finding.blocks_reached}/{finding.blocks_total} blocks; "
+                  f"an argument read only on an unreached path is invisible "
+                  f"to it", file=sys.stderr)
 
     fx = runner.run(cfg, args.fn, n=args.n, seed=args.seed)
 
