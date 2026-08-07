@@ -72,6 +72,11 @@ class FnCfg:
     ax_type: str = "u16"
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
+    #: Whether `rust_const` was actually written in the config, as opposed to
+    #: taking the default. Naming a const is a *promise* that the fixture is
+    #: committed in the consumer, and `verified` checks promises — so it has
+    #: to tell "I named this" apart from "I never said".
+    rust_const_explicit: bool = False
     rust_elem: str = "i32"       # element type of the emitted arrays
     #: Visibility prefix on the emitted `const` ("pub(super)", "pub(crate)").
     #: Fixtures usually land in a module of their own, and a hand-added
@@ -289,6 +294,7 @@ def load(path: str | Path) -> Config:
             ax_type=ax_type,
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
+            rust_const_explicit="rust_const" in emit,
             rust_elem=emit.get("rust_elem", "i32"),
             rust_vis=emit.get("rust_vis", ""),
             rust_scalar_out=bool(emit.get("rust_scalar_out", False)),

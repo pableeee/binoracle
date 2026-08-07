@@ -148,3 +148,77 @@ def test_cli_verified_writes_and_then_checks_a_baseline(synthetic_project,
     path.write_text(json.dumps(inflated))
     assert main(args) == 1
     assert "regressed" in capsys.readouterr().err
+
+
+# --- the fixture tier, and the promise it rests on -------------------------
+#
+# The synthetic project already declares `[fn.add.emit] rust_const =
+# "ADD_VECTORS"` and leaves the other functions without an emit block, which
+# is exactly the split these need: one function that promised a fixture and
+# three that never did.
+
+
+def _with_port(project, rs: str | None = None):
+    """Point the project's `[map].ported` at a fake port tree holding `rs`."""
+    port = project.parent / "port"
+    port.mkdir(exist_ok=True)
+    if rs is not None:
+        (port / "fixtures.rs").write_text(rs)
+    project.write_text(project.read_text() + '\n[map]\nported = "port"\n')
+    verified._PORT_CONSTS.clear()      # the port scan is cached per run
+    return config.load(project)
+
+
+def test_an_emitted_const_in_the_port_earns_the_fixture_tier(synthetic_project):
+    """The tier exists so a port's test suite can be pinned to a recorded
+    observation. For sr2pc that record is a Rust const in the port, not a
+    jsonl beside the toml — and looking only for the jsonl made the tier
+    unreachable for every function in the only real consumer."""
+    cfg = _with_port(synthetic_project,
+                     "pub const ADD_VECTORS: &[([i16; 2], [i16; 1])] = &[];\n")
+    report = verified.measure(cfg, n=20, seed=1)
+    add = next(f for f in report.fns if f.name == "add")
+    assert add.tier == "fixture"
+    assert report.promises == []
+
+
+def test_a_named_const_missing_from_the_port_is_reported(synthetic_project):
+    """The config says "emit this fixture"; nobody did. The sweep still ran,
+    so `exercised` is honest — but the port asserts nothing against it, and
+    that must not be read as verified."""
+    cfg = _with_port(synthetic_project, "pub const SOMETHING_ELSE: u8 = 0;\n")
+    report = verified.measure(cfg, n=20, seed=1)
+    add = next(f for f in report.fns if f.name == "add")
+    assert add.tier == "exercised"
+    assert ("add", "ADD_VECTORS") in report.promises
+    text = report.render()
+    assert "does not define" in text and "ADD_VECTORS" in text
+
+
+def test_a_mention_is_not_a_definition(synthetic_project):
+    """sr2pc's shim names several fixtures in its comments, and a comment is
+    not a committed fixture. Only `const NAME` counts."""
+    cfg = _with_port(synthetic_project,
+                     "// ADD_VECTORS lives elsewhere; this only mentions it\n")
+    report = verified.measure(cfg, n=20, seed=1)
+    assert ("add", "ADD_VECTORS") in report.promises
+
+
+def test_functions_that_never_named_a_const_promise_nothing(synthetic_project):
+    """`rust_const` defaults to VECTORS for every function. Treating the
+    default as a promise would invent one for the three functions here that
+    have no emit block at all."""
+    cfg = _with_port(synthetic_project,
+                     "pub const ADD_VECTORS: &[([i16; 2], [i16; 1])] = &[];\n")
+    report = verified.measure(cfg, n=20, seed=1)
+    assert report.promises == []
+    assert {f.name for f in report.fns} > {"add"}      # others were measured
+
+
+def test_no_ported_path_means_no_promises_can_be_checked(synthetic_project):
+    """A project with no `[map].ported` cannot be asked whether its consumer
+    defines anything. Reporting a promise broken would be a false alarm."""
+    verified._PORT_CONSTS.clear()
+    cfg = config.load(synthetic_project)
+    report = verified.measure(cfg, n=20, seed=1)
+    assert report.promises == []

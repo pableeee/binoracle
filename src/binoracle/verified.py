@@ -33,6 +33,7 @@ nobody has looked at yet.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -66,6 +67,8 @@ class Report:
     oracled_bytes: int = 0           # deduplicated across functions
     cases: int = 0
     seed: int = 0
+    #: (fn, const) pairs whose declared fixture is not defined in the port.
+    promises: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def image_fraction(self) -> float:
@@ -142,6 +145,15 @@ class Report:
                 lines.append(f"  {f.name}: {f.total_bytes - f.verified_bytes} "
                              f"byte(s) never executed "
                              f"({f.blocks_total - f.blocks_reached} block(s))")
+
+        if self.promises:
+            lines.append(
+                f"\n{len(self.promises)} function(s) name a fixture the port "
+                f"does not define — the config promises it, nobody emitted it, "
+                f"so the port asserts nothing against these:")
+            for name, const in sorted(self.promises):
+                lines.append(f"  {name}: `{const}` is not defined under "
+                             f"[map].ported")
 
         caveats = ["the image denominator includes data, which cannot be "
                    "verified — it is a floor, not a target"]
@@ -232,17 +244,100 @@ def measure(cfg: Config, n: int = 64, seed: int = 0,
 
     report.verified_bytes = len(verified_lin)
     report.oracled_bytes = len(oracled_lin)
+    report.promises = unkept_promises(cfg, [f.name for f in report.fns])
     return report
 
 
 def _has_fixture(cfg: Config, name: str) -> bool:
     """A committed fixture pins the observation at a recorded seed and n.
 
-    Convention over configuration: `fixtures/<fn>.jsonl` beside the toml. A
-    file that is merely present is weak evidence, so the tier it earns is
-    weak too — it says a record exists, not that anything agrees with it.
+    Two forms count, and the second is the one real consumers use:
+
+    * `fixtures/<fn>.jsonl` beside the toml — convention over configuration.
+    * the emitted Rust const, *defined* somewhere under `[map].ported`. A
+      function that declares `rust_const` is promising that fixture exists in
+      the consumer; checking the promise is what makes the tier mean anything.
+
+    This looked for the JSONL alone until it was noticed that sr2pc — the only
+    real consumer — has no `fixtures/` directory at all and never had one. The
+    tier was therefore unreachable for every function in the project, and the
+    actual evidence, a committed const its test suite runs against, was
+    invisible. A tier nothing can earn measures nothing.
+
+    A file or a const that is merely present is still weak evidence, so the
+    tier it earns stays weak: it says a record exists, not that anything
+    agrees with it. Only `diffed` is evidence about the reimplementation.
     """
-    return (cfg.root / "fixtures" / f"{name}.jsonl").exists()
+    if (cfg.root / "fixtures" / f"{name}.jsonl").exists():
+        return True
+    return _emitted_const_path(cfg, name) is not None
+
+
+#: Cache of {ported_root: {const_name: defining_file}}. The port is scanned
+#: once per run rather than once per function.
+_PORT_CONSTS: dict[Path, dict[str, Path]] = {}
+
+
+def _port_consts(ported: Path) -> dict[str, Path]:
+    """Every `const NAME` *defined* under the port, mapped to its file.
+
+    Definitions only, not mentions: the shim names several fixtures in its
+    comments, and a comment is not a committed fixture.
+    """
+    if ported in _PORT_CONSTS:
+        return _PORT_CONSTS[ported]
+    found: dict[str, Path] = {}
+    pattern = re.compile(r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:")
+    for path in ported.rglob("*.rs"):
+        try:
+            text = path.read_text(errors="ignore")
+        except OSError:
+            continue
+        for m in pattern.finditer(text):
+            found.setdefault(m.group(1), path)
+    _PORT_CONSTS[ported] = found
+    return found
+
+
+def _emitted_const_path(cfg: Config, name: str) -> Path | None:
+    """Where the function's declared `rust_const` is defined, if anywhere.
+
+    Only an *explicitly named* const counts. `rust_const` defaults to
+    "VECTORS" for every function, so treating the default as a promise would
+    invent one for functions that never made it — and, worse, could match an
+    unrelated `const VECTORS` somewhere in the port.
+    """
+    fn = cfg.fn(name)
+    if not fn.rust_const_explicit:
+        return None
+    if cfg.map_ported is None or not cfg.map_ported.exists():
+        return None
+    return _port_consts(cfg.map_ported).get(fn.rust_const)
+
+
+def unkept_promises(cfg: Config, names: list[str]) -> list[tuple[str, str]]:
+    """Functions whose declared `rust_const` is not defined in the port.
+
+    The config says "emit this fixture into the consumer"; nobody did. Such a
+    function still reports `exercised` — the sweep really did run, and those
+    bytes really were observed — but the port asserts nothing against it, so
+    reading it as "the port is checked here" is wrong.
+
+    Counted and printed rather than left implicit (B8). This found three on
+    the day it was written: `build_powertrain`, `build_used_car` and
+    `build_engine_power` all named a const that exists nowhere in sr2pc.
+    """
+    # With no port to look in, "the const is missing" is unknowable rather
+    # than false. Reporting it would be a false alarm, and a check that cries
+    # wolf gets switched off — which costs more than never having built it.
+    if cfg.map_ported is None or not cfg.map_ported.exists():
+        return []
+    out = []
+    for name in names:
+        fn = cfg.fn(name)
+        if fn.rust_const_explicit and _emitted_const_path(cfg, name) is None:
+            out.append((name, fn.rust_const))
+    return out
 
 
 def _diff_clean(cfg: Config, name: str, n: int, seed: int,
