@@ -389,6 +389,41 @@ fails if a future emulator computes one correctly.
 
 ---
 
+### G-struct — A generator cannot ask the tool to lay out a structure — ✅ closed as unnecessary (2026-08-07)
+
+sr2pc's oracle plan filed this as the reason Phase B would "stall early":
+`build_used_car`, `build_powertrain` and `build_engine_power` report zero
+direct global reads and writes despite being 250-390 instructions long,
+which means they work through a pointer to a structure — and binoracle can
+pass integers on the stack, not lay out a structure and pass its address.
+
+**The premise was wrong, and it was discouraging real work.** In a
+small-model 16-bit program a near pointer *is* an integer offset into
+DGROUP. A generator lays the records out through ordinary declared state — a
+`[struct.*]` at a scratch address — and passes their offsets as ordinary
+integer arguments. `fit_part` (`FUN_1001_715a`) takes two near pointers and
+was oracled that way in an afternoon: 576 cases, 3/3 blocks.
+
+Checked against the family the gap was actually filed for, now that `abi`
+can read a 16-bit frame (D2):
+
+| routine | arguments | shape |
+|---|---|---|
+| `build_powertrain` (`1001:c294`) | 2 | `[bp+4]` is a pointer; writes land at `+0x34`, `+0x44` — the powertrain struct's own field offsets |
+| `build_used_car` (`1001:42aa`) | 3 | same |
+| `build_engine_power` (`1001:c02c`) | 1 | same |
+
+All near-cdecl stack arguments, all reachable with what exists today. What
+is genuinely missing is the *convenience* of the tool doing the layout —
+declaring a record type once instead of hand-computing offsets in both the
+toml and the generator, and choosing a scratch address by hand. Worth
+building when it starts costing more than it saves; it is not a blocker and
+should never have been listed as one.
+
+The general lesson, since it cost more than the gap did: **a gap is a
+hypothesis about why something is hard. Test it before building for it, and
+before letting it decide what does not get attempted.**
+
 ### D2 — `binoracle abi` could not fail on x86-16, and read its callees' frames — ✅ closed (2026-08-07)
 
 Two defects in one command, found while testing whether G-struct was really
