@@ -156,7 +156,10 @@ should compute it the same way.
 
 1. RE homework: function address, calling convention, every global it reads
    or writes (in SR2 terms: its DGROUP words). You need this anyway to port
-   it.
+   it — and `binoracle probe <fn>` will list them for you. Add the `[fn.…]`
+   entry with no generator first, probe it, and the report *is* your
+   `[words]` table. Re-probe once the generator exists: anything still listed
+   as "touched but NOT declared" is state your cases are leaving to chance.
 2. Declare the state in `oracle.toml` (struct + words + regions), add the
    `[fn.…]` entry with `in`/`out` columns.
 3. Write `cases()` with the domain invariants; add `setup`/`apply` only if

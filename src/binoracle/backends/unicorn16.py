@@ -74,3 +74,31 @@ class Unicorn16Backend:
             sink.add(address)
 
         self._trace = self.uc.hook_add(UC_HOOK_CODE, hook)
+
+    def trace_writes(self, on_write) -> None:
+        """Report every data write: `on_write(address, size, site)`, where
+        `site` is the linear address of the instruction responsible.
+
+        **Writes only, deliberately.** `UC_HOOK_MEM_READ` corrupts execution
+        in Unicorn 2.1.4's x86-16 mode: installing one makes SR2's
+        `FUN_1001_cb98` run away and fault on 6 of 40 cases that are clean
+        without it (and clean with `UC_HOOK_MEM_WRITE` or `UC_HOOK_CODE`
+        installed instead). An oracle whose observation changes the result is
+        not an oracle, so reads are recovered by decoding the instructions
+        that actually executed — see `probe.py`.
+
+        The site comes from a companion code hook rather than from reading IP
+        inside the memory callback, where it is not dependable.
+        """
+        from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+        site = [0]
+
+        def at_insn(uc, address, size, user_data):
+            site[0] = address
+
+        def at_write(uc, access, address, size, value, user_data):
+            on_write(address, size, site[0])
+
+        self._site_hook = self.uc.hook_add(UC_HOOK_CODE, at_insn)
+        self._write_hook = self.uc.hook_add(UC_HOOK_MEM_WRITE, at_write)

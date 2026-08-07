@@ -164,6 +164,52 @@ It also surfaced arms *not* documented anywhere — `1001:cbb3`, `1001:ce3a`
 of the real binary that no fixture vector has ever executed, so nothing
 currently proves the port implements it.
 
+## M5 — `probe`: what state does this function touch? ✅ (2026-08-07)
+
+The first question when reverse-engineering a routine is which globals it
+reads and which it writes. `binoracle probe` answers it by running the
+function, not by reading decompiler output.
+
+* **No generator required.** Point it at a bare address and it calls the
+  routine on the image's own initial state, tolerating a fault and reporting
+  what was touched before it died. This is the path aimed at the ~42
+  `unidentified` routines in sr2pc's symbol registry.
+* **Auditing an existing generator.** It cross-checks the trace against
+  `oracle.toml`: state the function touches that nothing declares (cases
+  leave it at whatever the image held), and state the cases install that the
+  function never reads.
+
+**Found immediately, on the most-tested function in the repo:**
+`FUN_1001_cb98` reads `DS:0x871a` and `DS:0x871c`, which appear **nowhere in
+sr2pc** — not in `oracle.toml`, not in the port, not in any doc. Every
+powertrain fixture vector was taken with those two words at whatever the
+image happened to hold.
+
+### The Unicorn read-hook bug, and what it cost
+
+The obvious implementation — hook `UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE` — is
+wrong, because **`UC_HOOK_MEM_READ` corrupts execution in Unicorn 2.1.4's
+x86-16 mode.** Installing one makes `FUN_1001_cb98` run away and fault on 6
+of 40 cases that are clean without it. Isolated by elimination:
+
+| hooks installed | faulting cases (of 40) |
+|---|---|
+| none | none |
+| `UC_HOOK_MEM_WRITE` | none |
+| `UC_HOOK_CODE` | none |
+| `UC_HOOK_MEM_READ` | 2, 6, 8, 11, 26, 36 |
+
+An instrument that changes the measurement is not an instrument, so probe
+takes **writes dynamically** (exact, including indexed writes through a table
+pointer) and **reads statically** — decoding the instructions that actually
+executed and attributing their direct memory operands.
+
+The cost is that a read through a register (`[bx+si]` — arrays, tables) has
+no static address. Those are counted and reported as unresolved rather than
+silently omitted, and the "set but never touched" list carries an explicit
+caveat while any remain. Same policy as `cov`'s indirect branches: an honest
+denominator or none.
+
 ## Beyond (unscheduled, in likely order)
 
 * **Watcom register-calling ABI** — the realistic next customer for DOS

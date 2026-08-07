@@ -5,6 +5,7 @@
     binoracle diff   <fn> --shim CMD [--shrink]             live port comparison
     binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
     binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
+    binoracle probe  <fn> [-n N] [--seed S]                 state read/written
 
 `diff` exits 1 when the port disagrees with the binary, so it drops into CI.
 
@@ -17,6 +18,7 @@ import argparse
 import sys
 
 from . import __version__, config, emit, runner
+from . import probe as probe_defaults
 
 
 def _diff(cfg, args) -> int:
@@ -113,9 +115,27 @@ def main(argv: list[str] | None = None) -> int:
     p_cov = sub.add_parser("cov", help="which blocks the sweep actually reached")
     _add_common(p_cov)
 
+    p_probe = sub.add_parser("probe", help="which state the function reads/writes")
+    _add_common(p_probe)
+    p_probe.add_argument("--stack-window", type=lambda s: int(s, 0),
+                         default=probe_defaults.DEFAULT_STACK_WINDOW,
+                         help="bytes below the initial SP treated as stack "
+                              "(default 0x1000)")
+
     args = ap.parse_args(argv)
 
     cfg = config.load(args.config)
+
+    if args.cmd == "probe":
+        from . import probe as probe_mod
+        try:
+            report = probe_mod.measure(cfg, args.fn, n=args.n, seed=args.seed,
+                                       stack_window=args.stack_window)
+        except RuntimeError as e:
+            print(f"{e}", file=sys.stderr)
+            return 2
+        print(report.report())
+        return 0
 
     if args.cmd == "cov":
         from . import cov as cov_mod

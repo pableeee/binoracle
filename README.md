@@ -48,6 +48,7 @@ reverse-engineering / native port):
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
 | Basic-block sweep coverage (`cov`) | ✅ working |
+| State read/write tracing (`probe`) | ✅ working |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
 
 ## Install
@@ -177,6 +178,36 @@ the generator pins automatic transmissions off — a documented gap the tool
 found on its own. The rest of the list is the actionable part: branches of the
 original binary that no fixture vector has ever executed, so nothing yet
 proves the port implements them.
+
+## What does this function even touch?
+
+Before you can write a generator you have to know which globals a routine
+reads and writes — and that is also the first question when the routine is
+unidentified. `binoracle probe` runs it and reports:
+
+```
+$ binoracle probe powertrain_step -n 40 --seed 20260726
+powertrain_step (FUN_1001_cb98) — 40 case(s)
+  30 DGROUP address(es) touched; 451 stack write(s) filtered
+
+DGROUP state:
+  addr      r/w  reads  writes  site(s)              name
+  ds:9706   rw     160       4  1001:cd58, 1001:cdb9 shift_rpm
+  ds:a1e4   rw     106     121  1001:cb8f, 1001:cbc0 powertrain.speed
+  ds:871c   r-      64       0  1001:cc97
+  ...
+
+2 touched but NOT declared in oracle.toml — cases leave these at whatever
+the image held:
+  ds:871a(r-), ds:871c(r-)
+```
+
+Those last two are a real finding: `DS:0x871a`/`0x871c` appear nowhere in the
+project that owns this binary, yet the function reads them on every call.
+
+It needs no generator at all — point it at a bare address and it runs the
+routine on the image's own state, so an unidentified routine can be placed in
+a subsystem in seconds.
 
 ## Documentation
 

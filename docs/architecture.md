@@ -167,7 +167,24 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `diff.py` | oracle vs port over a sweep; `Divergence`, `DiffReport` |
 | `shrink.py` | minimize a divergent case |
 | `cov.py` | static CFG discovery + sweep coverage |
-| `cli.py` | `binoracle run/emit/diff/shrink/cov` |
+| `probe.py` | which state a function reads and writes |
+| `cli.py` | `binoracle run/emit/diff/shrink/cov/probe` |
+
+## Observation must not change the result
+
+`probe` reports reads and writes from *different* sources, and the asymmetry
+is forced rather than chosen: **`UC_HOOK_MEM_READ` corrupts execution in
+Unicorn 2.1.4's x86-16 mode.** With one installed, SR2's `FUN_1001_cb98` runs
+away and faults on 6 of 40 cases that are clean without it — and clean with
+`UC_HOOK_MEM_WRITE` or `UC_HOOK_CODE` installed instead. Writes are therefore
+taken from the write hook (exact, indexed accesses included) and reads by
+decoding the instructions that actually executed.
+
+The general rule this instance of: an instrument that perturbs the thing it
+measures is worse than a narrower instrument that does not. Where the narrow
+instrument cannot see something — reads through a register, indirect branch
+targets — the gap is *counted and printed*, never silently excluded from a
+denominator.
 
 ## Coverage is backend-specific, deliberately
 

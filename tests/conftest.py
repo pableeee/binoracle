@@ -85,6 +85,13 @@ dgroup = 0x100
 a = "ds:0x10:u16"
 b = "ds:0x12:u16"
 sum = "ds:0x14:i16"
+spare = "ds:0x16:u16"      # declared but touched by nothing — for probe tests
+
+# Same address as [fn.add], but with no generator: probe must still run it.
+[fn.add_nogen]
+addr = "1000:0010"
+call = "near-cdecl"
+out = ["sum"]
 
 [fn.add]
 addr = "1000:0010"

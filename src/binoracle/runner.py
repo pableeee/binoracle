@@ -55,8 +55,13 @@ class MemView:
         self._backend = backend
         self._state = state
         self._regions = regions
+        # When a set, every `set()` name is recorded — `probe` uses this to
+        # say which state the cases install but the function never looks at.
+        self.written: set[str] | None = None
 
     def set(self, name: str, value) -> None:
+        if self.written is not None:
+            self.written.add(name)
         self._state.write(self._backend, name, value)
 
     def get(self, name: str):
@@ -88,24 +93,31 @@ class Runner:
     arbitrary (including mutated) cases against the oracle.
     """
 
-    def __init__(self, cfg: Config, fn_name: str) -> None:
+    def __init__(self, cfg: Config, fn_name: str,
+                 require_generator: bool = True) -> None:
         self.cfg = cfg
         self.fn = cfg.fn(fn_name)
-        if self.fn.generator is None:
+        if self.fn.generator is None and require_generator:
             raise ValueError(f"[fn.{fn_name}] has no generator declared")
 
         self.target = cfg.load_target()
         self.state = cfg.state_map(self.target)
         self.backend = backends.make(cfg, self.target)
         self.mem = MemView(self.backend, self.state, cfg.regions)
-        self.gen = load_generator(self.fn.generator)
+        # `probe` runs before anyone knows a function's inputs, so a generator
+        # is optional there; every other command requires one.
+        self.gen = load_generator(self.fn.generator) if self.fn.generator else None
         self._apply = getattr(self.gen, "apply", None)
 
         self.setup_data: dict[str, Any] = {}
-        if hasattr(self.gen, "setup"):
+        if self.gen is not None and hasattr(self.gen, "setup"):
             self.setup_data = self.gen.setup(self.mem) or {}
         self.backend.snapshot()
         self.evaluations = 0
+
+    @property
+    def has_generator(self) -> bool:
+        return self.gen is not None
 
     def normalize(self, case: dict) -> dict:
         """Re-derive a generator's dependent fields, if it declares how.
@@ -133,7 +145,13 @@ class Runner:
                 for name in self.fn.out}
 
     def cases(self, n: int, seed: int):
-        """The generator's cases, drawn lazily (see RNG discipline, B2)."""
+        """The generator's cases, drawn lazily (see RNG discipline, B2).
+
+        With no generator (probe only), yields a single empty case: the
+        function runs on whatever state the binary's own image supplies.
+        """
+        if self.gen is None:
+            return iter([{}])
         return self.gen.cases(random.Random(seed), n)
 
 

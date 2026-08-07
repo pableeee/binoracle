@@ -1,0 +1,114 @@
+"""Probe: which state does the function read and write?
+
+The synthetic `add` reads ds:0x10 and ds:0x12 and writes ds:0x14, all through
+direct operands, so every number here is exactly predictable. No game data.
+"""
+
+import pytest
+
+pytest.importorskip("unicorn")
+pytest.importorskip("capstone")
+
+from binoracle import config, probe
+from binoracle.cli import main
+
+A, B, SUM, SPARE = 0x10, 0x12, 0x14, 0x16
+
+
+@pytest.fixture
+def cfg(synthetic_project):
+    return config.load(synthetic_project)
+
+
+def test_reads_and_writes_are_classified(cfg):
+    r = probe.measure(cfg, "add", n=10, seed=1)
+
+    assert sorted(r.accesses) == [A, B, SUM]
+    assert r.accesses[A].kind == "r-"
+    assert r.accesses[B].kind == "r-"
+    assert r.accesses[SUM].kind == "-w"
+    # One read of each operand and one write per case.
+    assert r.accesses[A].reads == 10 and r.accesses[A].writes == 0
+    assert r.accesses[SUM].writes == 10 and r.accesses[SUM].reads == 0
+
+
+def test_sites_name_the_responsible_instruction(cfg):
+    r = probe.measure(cfg, "add", n=3, seed=1)
+    assert r.accesses[A].sites == {0x10}      # mov ax, [0x10]
+    assert r.accesses[B].sites == {0x13}      # add ax, [0x12]
+    assert r.accesses[SUM].sites == {0x17}    # mov [0x14], ax
+
+
+def test_declared_names_are_attached(cfg):
+    r = probe.measure(cfg, "add", n=5, seed=1)
+    assert r.declared[A] == "a" and r.declared[SUM] == "sum"
+    assert not r.undeclared                   # everything touched is declared
+
+
+def test_undeclared_state_is_flagged(cfg):
+    """The case probe exists for: the function reads state nobody declared,
+    so the cases leave it at whatever the image held."""
+    toml = cfg.root / "oracle.toml"
+    toml.write_text(toml.read_text().replace('b = "ds:0x12:u16"\n', ""))
+    (cfg.root / "gen_add.py").write_text(
+        "def cases(rng, n):\n"
+        "    for _ in range(n):\n"
+        "        yield {'a': rng.randint(0, 9)}\n")
+    r = probe.measure(config.load(toml), "add", n=5, seed=1)
+
+    assert [a.off for a in r.undeclared] == [B]
+    assert "NOT declared" in r.report()
+
+
+def test_state_the_cases_set_but_the_function_ignores(cfg):
+    """`spare` is declared and installed by the cases; `add` never reads it."""
+    (cfg.root / "gen_add.py").write_text(
+        "def cases(rng, n):\n"
+        "    for _ in range(n):\n"
+        "        yield {'a': rng.randint(0, 9), 'b': 1, 'spare': 7}\n")
+    r = probe.measure(config.load(cfg.root / "oracle.toml"), "add", n=5, seed=1)
+
+    assert r.unused_declared == ["spare"]
+    assert SPARE not in r.accesses
+    assert "never seen touched" in r.report()
+
+
+def test_no_indexed_reads_in_a_direct_only_function(cfg):
+    r = probe.measure(cfg, "add", n=5, seed=1)
+    assert r.unresolved_reads == 0
+    assert "indexed read" not in r.report()
+
+
+def test_runs_without_a_generator(cfg):
+    """The identify-an-unknown-routine path: one call on the image's state."""
+    r = probe.measure(cfg, "add_nogen", n=100, seed=1)
+
+    assert not r.had_generator
+    assert r.cases == 1                        # n is ignored with no generator
+    assert sorted(r.accesses) == [A, B, SUM]
+    assert "no generator" in r.report()
+    assert not r.unused_declared               # nothing was set, so nothing dead
+
+
+def test_faults_are_tolerated_and_counted(cfg):
+    """A routine called on arbitrary state may die; what it touched still counts."""
+    r = probe.measure(cfg, "div", n=20, seed=1)
+    assert r.faults == []                      # generator keeps b >= 1
+
+    (cfg.root / "gen_div.py").write_text(
+        "def cases(rng, n):\n"
+        "    for i in range(n):\n"
+        "        yield {'a': 5, 'b': 0 if i % 2 else 2}\n")
+    r = probe.measure(config.load(cfg.root / "oracle.toml"), "div", n=10, seed=1)
+    assert len(r.faults) == 5                  # the b == 0 half divides by zero
+    assert r.cases == 5
+    assert A in r.accesses                     # the reads before the fault count
+    assert "faulted" in r.report()
+
+
+def test_cli_probe(synthetic_project, capsys):
+    assert main(["probe", "add", "-c", str(synthetic_project),
+                 "-n", "5", "--seed", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "add (FUN_1000_0010)" in out
+    assert "ds:0010" in out and "ds:0014" in out
