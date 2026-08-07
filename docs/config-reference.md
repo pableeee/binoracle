@@ -53,6 +53,22 @@ bands  = "0x44:u16[5][12]"
 
 Fields become variables named `<struct>.<field>` (`powertrain.speed`).
 
+### Array elements
+
+A declared array can be addressed one element at a time, without declaring
+anything extra:
+
+```python
+mem.set("powertrain.ratios[1]", 1)        # DS:0xa21a
+mem.set("powertrain.bands[1][5]", 30000)  # DS:0xa24a
+```
+
+Indices are row-major and bounds-checked; an element inherits its array's
+signedness and width. Use this when a case seeds a few words of a large
+struct — writing the whole array would overwrite neighbours with whatever
+your generator invented, rather than leaving the binary's own image data in
+place.
+
 ### The type grammar
 
 ```
@@ -94,6 +110,7 @@ where the port has one.
 | Key | Default | Meaning |
 |---|---|---|
 | `rust_const` | `"VECTORS"` | Name of the emitted `const`. |
+| `rust_elem` | `"i32"` | Element type of the emitted arrays (`"i16"`, `"i32"`, …). Must hold every value in the fixture. |
 | `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
 
 ## Column labels

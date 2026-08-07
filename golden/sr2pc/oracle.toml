@@ -1,8 +1,10 @@
 # binoracle config for sr2pc (Street Rod 2 reverse engineering / native port).
 #
-# This is the M1 golden target: `binoracle emit powertrain_step --seed 20260726`
-# must reproduce the SPEED_VECTORS fixture committed in sr2pc's traffic.rs
-# byte-identically (tests/test_golden_sr2pc.py).
+# Golden targets (tests/test_golden_sr2pc.py): the emitted fixtures must
+# reproduce, byte-identically, the const blocks committed in sr2pc's
+# traffic.rs —
+#     powertrain_step  --seed 20260726 -n 240  -> SPEED_VECTORS
+#     traffic_mover    --seed 20260725 -n 240  -> MOVER_VECTORS
 #
 # The binary itself is copyrighted game data and is NOT in this repo: the
 # image path resolves through $SR2PC_ROOT (default: ~/git/sr2pc in the test).
@@ -21,6 +23,8 @@ stack = "dgroup"       # SS == DS: small-model C, near pointers to stack locals
 sentinel = 0x9000      # far-return trap segment
 
 # The cruise course arrays live in their own segment, not DGROUP.
+# Columns used by the generators, by offset: left 0x27b6, right 0x2f72,
+# road_x 0x372e, flags 0x3eea, counter 0x665a — 990 segments each.
 [region.course]
 seg = 0x3726
 
@@ -44,10 +48,12 @@ ratio = "0x40:i16"
 band = "0x42:i16"
 bands = "0x44:u16[5][12]"   # 5 gears x 3 rows x (lo, hi, accel, pad)
 
-# Loose DGROUP words the controller branches on (names = DGROUP offsets,
-# matching sr2pc's docs/sr2-symbols.md and the generator's case keys).
+# Loose DGROUP words the controllers branch on (names = DGROUP offsets,
+# matching sr2pc's docs/sr2-symbols.md and the generators' case keys).
+# Words the traffic mover reads BACK are declared i16 — its outputs are
+# genuinely signed (lateral offsets, segment deltas).
 [words]
-a9c6 = "ds:0xa9c6:u16"
+a9c6 = "ds:0xa9c6:i16"
 a55e = "ds:0xa55e:u16"
 a100 = "ds:0xa100:u16"
 add6 = "ds:0xadd6:u16"
@@ -67,6 +73,27 @@ ad1c = "ds:0xad1c:u16"
 a1be = "ds:0xa1be:u16"     # BIOS tick at call time
 "523c" = "ds:0x523c:u16"   # BIOS tick at previous call (elapsed = a1be - 523c)
 b18e = "ds:0xb18e:i16"
+
+# --- traffic mover (FUN_1001_d4cc) state ---
+a9c8 = "ds:0xa9c8:i16"     # rival sub-segment position
+a9cc = "ds:0xa9cc:i16"     # rival lateral position
+a9ca = "ds:0xa9ca:i16"     # rival scroll units this frame
+a560 = "ds:0xa560:u16"     # player sub-segment
+a564 = "ds:0xa564:u16"     # player lateral position
+a562 = "ds:0xa562:u16"     # player scroll units
+a7d4 = "ds:0xa7d4:u16"
+"985c" = "ds:0x985c:u16"   # road right edge
+a558 = "ds:0xa558:u16"     # road left edge
+a7da = "ds:0xa7da:u16"
+b8d2 = "ds:0xb8d2:u16"
+"9702" = "ds:0x9702:i16"   # lateral target
+"8012" = "ds:0x8012:i16"   # lane-side flag
+b19c = "ds:0xb19c:i16"
+a7d6 = "ds:0xa7d6:i16"
+# Held clear so the route-end teardown (FUN_1001_2610) stays out of reach.
+"5148" = "ds:0x5148:u16"
+b168 = "ds:0xb168:u16"
+"7fce" = "ds:0x7fce:u16"
 
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
@@ -88,3 +115,24 @@ out = [
 
 [fn.powertrain_step.emit]
 rust_const = "SPEED_VECTORS"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_d4cc — the traffic mover: the only function that writes the rival
+# car's position. Called every frame from FUN_1001_d908, in every drive mode.
+[fn.traffic_mover]
+addr = "1001:d4cc"
+call = "near-cdecl"
+generator = "generators/traffic_mover.py"
+in = [
+    "a9c6", "a9c8", "a9cc", "a9ca", "a55e", "a560", "a564", "a562",
+    "a100", "a1e4", "a2aa", "add6", "a7d4", "b7b4", "985c", "a558",
+    "a7da", "b8d2", "9702", "8012", "b19c", "a7d6",
+]
+out = [
+    "a9c6", "a9c8", "a9cc", "a9ca", "9702", "8012", "b19c", "a7d6",
+    "powertrain.speed",
+]
+
+[fn.traffic_mover.emit]
+rust_const = "MOVER_VECTORS"
+rust_elem = "i16"

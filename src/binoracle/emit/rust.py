@@ -31,8 +31,9 @@ def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
         f"{indent}// Ground truth: {banner}",
         f"{indent}// in : " + ", ".join(_label(c) for c in in_cols),
         f"{indent}// out: " + ", ".join(_label(c) for c in out_cols),
-        f"{indent}const {fn.rust_const}: &[([i32; {len(in_cols)}], "
-        f"[i32; {len(out_cols)}])] = &[",
+        f"{indent}const {fn.rust_const}: "
+        f"&[([{fn.rust_elem}; {len(in_cols)}], "
+        f"[{fn.rust_elem}; {len(out_cols)}])] = &[",
     ]
     for i, o in fx.rows:
         a = ", ".join(str(i[c]) for c in in_cols)

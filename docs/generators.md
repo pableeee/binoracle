@@ -91,8 +91,22 @@ read-back — those belong to the runner.
 | Call | Meaning |
 |---|---|
 | `mem.set(name, value)` | Typed write to a declared variable. Arrays take nested or flat lists (row-major). Values are masked to the element width. |
+| `mem.set("arr[i][j]", value)` | Write one element, leaving its neighbours alone. |
 | `mem.get(name)` | Typed read (sign-extended if declared `i…`). |
 | `mem.region(name)` | Raw access to a `[region.*]` segment: `.write_u16(off, v)`, `.write_words(off, values)`. |
+
+Prefer element writes when a case seeds only part of a struct. The traffic
+mover installs a cut-down gearbox in four words:
+
+```python
+mem.set("powertrain.gear_count", 1)
+mem.set("powertrain.ratios[1]", 1)          # DS:0xa21a
+mem.set("powertrain.bands[1][5]", 30000)    # unreachable shift point
+```
+
+Writing `powertrain.bands` wholesale would replace 60 words with values the
+generator invented, instead of leaving the binary's own image data in place —
+a difference the function under test can absolutely notice.
 
 No addresses. If you find yourself wanting one, declare the variable in
 oracle.toml first — that's the point.

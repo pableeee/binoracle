@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from math import prod
 
 _TYPE_RE = re.compile(r"^([ui])(8|16|32)((?:\[\d+\])*)$")
+_INDEX_RE = re.compile(r"^(.*?)((?:\[\d+\])+)$")
 
 _SIZES = {"8": 1, "16": 2, "32": 4}
 
@@ -122,11 +123,40 @@ class StateMap:
             self.add(f"{sname}.{fname}", base + int(off_s, 16), parse_type(ty_s))
 
     def var(self, name: str) -> Var:
+        """Resolve a variable, including a single element of a declared array.
+
+        `powertrain.bands[1][5]` addresses one word of a `u16[5][12]` field
+        without disturbing its neighbours — which matters when a case seeds a
+        few words of a large struct and the rest must keep the values the
+        binary's own image supplied. Writing the whole array instead would
+        zero data nobody meant to touch.
+        """
         try:
             return self._vars[name]
         except KeyError:
-            raise KeyError(f"undeclared variable {name!r} "
-                           f"(declare it in oracle.toml [words] or [struct.*])") from None
+            pass
+        m = _INDEX_RE.match(name)
+        if m and m.group(1) in self._vars:
+            return self._element(self._vars[m.group(1)], m.group(2), name)
+        raise KeyError(f"undeclared variable {name!r} "
+                       f"(declare it in oracle.toml [words] or [struct.*])")
+
+    def _element(self, base: Var, index_spec: str, name: str) -> Var:
+        idx = tuple(int(d) for d in re.findall(r"\[(\d+)\]", index_spec))
+        dims = base.ty.dims
+        if not dims:
+            raise KeyError(f"{name}: {base.name} is a scalar, not an array")
+        if len(idx) != len(dims):
+            raise KeyError(f"{name}: {base.name} has {len(dims)} dimension(s) "
+                           f"{dims}, got {len(idx)} index(es)")
+        flat = 0
+        for axis, (i, dim) in enumerate(zip(idx, dims)):
+            if not 0 <= i < dim:
+                raise KeyError(f"{name}: index {i} out of range on axis {axis} "
+                               f"(0..{dim - 1})")
+            flat = flat * dim + i
+        scalar = VarType(base.ty.signed, base.ty.elem_size, ())
+        return Var(name, base.lin + flat * base.ty.elem_size, scalar)
 
     def names(self) -> list[str]:
         return list(self._vars)

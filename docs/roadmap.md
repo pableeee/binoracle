@@ -23,19 +23,51 @@ Also landed in M1, beyond the predecessor's behavior:
 * declared signedness (no hand-applied `s16()`)
 * setup data embedded in the fixture (kills dual-language table recurrences)
 
-## M2 — Second consumer (next)
+## M2 — Second consumer ✅ (2026-08-07)
 
-Port sr2pc's `check_traffic_mover.py` (423 lines, the largest remaining
-check) onto binoracle. This is a design probe as much as a feature: whatever
-doesn't fit the generator/state abstractions is the feedback, and the
-abstractions move — before M3 hardens interfaces around them.
+Ported sr2pc's `check_traffic_mover.py` (423 lines, the largest remaining
+check) onto binoracle — a design probe as much as a feature.
 
-**Exit criterion:** traffic-mover fixture parity test alongside the
-powertrain one, and the sr2pc-side machinery (`sr2emu.py` + the two ported
-`check_*.py`) deletable — the honest negative-LOC proof the abstraction
-earned its place. (Actual deletion happens in sr2pc on its own schedule.)
+**Exit criterion — met:** `MOVER_VECTORS` (seed 20260725, n 240) reproduces
+byte-identically alongside `SPEED_VECTORS`; both are parametrized cases of
+the same parity test.
 
-## M3 — Live diff + shrink
+### What the probe found
+
+Two genuine gaps in the M1 abstractions, both now closed:
+
+* **Element-level array access** (`powertrain.bands[1][5]`). The mover seeds
+  four individual words inside the powertrain struct — a cut-down gearbox so
+  `FUN_1001_cb00(v)` reduces to `a1e4 = v` — and leaves the rest of the
+  struct as the image supplied it. M1 could only write whole arrays, which
+  would have zeroed neighbours the original harness never touched.
+* **Configurable emitter element type** (`rust_elem`). The mover's fixture is
+  `[i16; 22]`, not the powertrain's `[i32; 26]`.
+
+Neither required touching the run loop, the backend, or the ABI — the M1
+seams held (B5).
+
+### What it confirmed
+
+* **The struct declaration is independently checkable.** `DS:0xa21a` and
+  `DS:0xa24a`, poked as raw addresses by the old script, land exactly on
+  `ratios[1]` and `bands[1][5]` under the declared layout. Two harnesses
+  written months apart agreeing on the struct shape is real evidence.
+* **`a1e4` needed no second declaration** — it *is* `powertrain.speed`. The
+  two functions share state and now share its declaration.
+* **~200 of the script's 423 lines were a Python mirror of the Rust port**,
+  written solely so the script could diff against something. binoracle
+  doesn't need it: only ~60 lines were domain knowledge. M3 makes the mirror
+  permanently unnecessary by diffing the real port.
+* Sweep cost: 0.78 s → 0.06 s for 240 cases (snapshot-reset; the course is
+  now written once instead of 990×5 words per case).
+
+The sr2pc-side machinery (`sr2emu.py` + both ported `check_*.py`) is now
+deletable — the honest negative-LOC proof. Actual deletion happens in sr2pc
+on its own schedule; until then those scripts remain the reference for any
+parity dispute.
+
+## M3 — Live diff + shrink (next)
 
 The first capability the predecessor never had.
 

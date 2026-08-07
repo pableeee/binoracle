@@ -42,6 +42,7 @@ class FnCfg:
     out: list[str]               # state names read back after the call
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
+    rust_elem: str = "i32"       # element type of the emitted arrays
     banner: str | None = None    # emitted "Ground truth:" line override
 
     @property
@@ -142,6 +143,7 @@ def load(path: str | Path) -> Config:
             out=list(f_.get("out", [])),
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
+            rust_elem=emit.get("rust_elem", "i32"),
             banner=emit.get("banner"),
         )
 

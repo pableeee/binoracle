@@ -30,15 +30,16 @@ input domain of a function in milliseconds, deterministically, headless.
 
 Early but real. The core loop (load → sweep → fixture → emit) is implemented
 and proven against a production user: binoracle reproduces, **byte-identically**,
-the powertrain fixture that [sr2pc](../sr2pc)'s hand-written oracle harness
-generates from *Street Rod 2*'s original DOS executable (240 vectors through
-the real `FUN_1001_cb98` under Unicorn). That parity is a permanent CI test —
-see `tests/test_golden_sr2pc.py`.
+*both* fixtures that [sr2pc](../sr2pc)'s hand-written oracle harnesses generate
+from *Street Rod 2*'s original DOS executable — the powertrain controller
+(`FUN_1001_cb98`) and the traffic mover (`FUN_1001_d4cc`), 240 vectors each
+through the real machine code under Unicorn. That parity is a permanent CI
+test (`tests/test_golden_sr2pc.py`).
 
 | Area | State |
 |---|---|
 | x86-16 real mode (Unicorn), MZ loader, near/far cdecl | ✅ working |
-| Named state (structs, words, arrays, signed views) | ✅ working |
+| Named state (structs, words, arrays + elements, signed views) | ✅ working |
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
 | `diff` / `shrink` against a live port shim | 🔜 M3 ([roadmap](docs/roadmap.md)) |
 | Basic-block sweep coverage | 🔜 M4 |

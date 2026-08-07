@@ -85,6 +85,44 @@ def test_struct_fields_resolve_against_base():
     assert sm.var("pt.rpm").lin == 0x110E
 
 
+def test_array_element_access():
+    sm = StateMap()
+    sm.add_word("m", "ds:0x20:u16[5][12]", dgroup_lin=0)
+    sm.add_word("v", "ds:0x100:i16[4]", dgroup_lin=0)
+    mem = FakeMem()
+
+    # row-major: [1][5] is flat index 17
+    assert sm.var("m[1][5]").lin == 0x20 + 17 * 2
+    assert sm.var("v[2]").lin == 0x100 + 4
+    assert sm.var("v[2]").ty.dims == ()          # an element is a scalar
+    assert sm.var("v[2]").ty.signed              # inheriting the base's view
+
+    sm.write(mem, "m", [0] * 60)
+    sm.write(mem, "m[1][5]", 30000)
+    assert sm.read(mem, "m")[17] == 30000
+    assert sm.read(mem, "m[1][5]") == 30000
+    assert sum(sm.read(mem, "m")) == 30000       # neighbours untouched
+
+    sm.write(mem, "v[2]", -5)
+    assert sm.read(mem, "v[2]") == -5
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ("m[1]", "dimension"),        # too few indices
+    ("m[1][2][3]", "dimension"),  # too many
+    ("m[5][0]", "out of range"),  # axis 0 is 0..4
+    ("m[0][12]", "out of range"),
+    ("s[0]", "scalar"),           # indexing a scalar
+    ("nope[0]", "undeclared"),
+])
+def test_array_element_errors(bad, msg):
+    sm = StateMap()
+    sm.add_word("m", "ds:0x20:u16[5][12]", dgroup_lin=0)
+    sm.add_word("s", "ds:0x0:u16", dgroup_lin=0)
+    with pytest.raises(KeyError, match=msg):
+        sm.var(bad)
+
+
 def test_undeclared_and_duplicate():
     sm = StateMap()
     sm.add_word("a", "ds:0x0:u16", dgroup_lin=0)
