@@ -211,9 +211,15 @@ the image held:
 Those last two are a real finding: `DS:0x871a`/`0x871c` appear nowhere in the
 project that owns this binary, yet the function reads them on every call.
 
-It needs no generator at all — point it at a bare address and it runs the
-routine on the image's own state, so an unidentified routine can be placed in
-a subsystem in seconds.
+It needs no generator and no `[fn.…]` entry at all — `binoracle probe
+1001:c6f6` runs the routine on the image's own state, so an unidentified
+routine can be placed in a subsystem in seconds.
+
+One caveat, and the report states it rather than leaving you to notice: a
+routine that takes **arguments** called without any reads whatever the stack
+held, and often runs away and faults. Everything probe then shows is what
+*ran*, not what that function does. When every case faults, reach for
+`binoracle abi` to settle the convention before believing the address list.
 
 ## What's in here, and what haven't we looked at?
 

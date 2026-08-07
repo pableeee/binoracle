@@ -23,6 +23,16 @@ from .state import StateMap
 from . import loaders
 
 
+class UnknownFunction(KeyError):
+    """`[fn.<name>]` is not declared and the name is not an address.
+
+    Its own type, not a bare KeyError: the CLI turns this one into an error
+    message, and catching KeyError broadly would dress up every internal
+    dictionary miss as a config problem — a generator's missing case key
+    printed as `binoracle: power` is worse than the traceback it replaced.
+    """
+
+
 @dataclass(frozen=True)
 class TargetCfg:
     image: Path      # env vars expanded; relative paths resolve against the toml
@@ -123,8 +133,36 @@ class Config:
         try:
             return self.fns[name]
         except KeyError:
-            raise KeyError(f"no [fn.{name}] in oracle.toml "
-                           f"(have: {', '.join(self.fns) or 'none'})") from None
+            pass
+        bare = self._fn_from_addr(name)
+        if bare is not None:
+            return bare
+        raise UnknownFunction(f"no [fn.{name}] in oracle.toml "
+                              f"(have: {', '.join(self.fns) or 'none'})")
+
+    def _fn_from_addr(self, name: str) -> FnCfg | None:
+        """An undeclared address, as a minimal function.
+
+        `probe 1001:c6f6` is the first question asked about a routine nobody
+        has identified yet — before there is anything to declare, which is
+        exactly when requiring a declaration is most in the way. So an address
+        that parses is a function: the target's default calling convention, no
+        generator, `ax` as its one output.
+
+        This is deliberately not a *generator*-less shortcut for `run` or
+        `emit`. Those still fail, because a sweep without cases is not a
+        sweep; the Runner says so by name.
+        """
+        try:
+            gseg, off = _parse_addr(name, flat=self.target.layout.flat)
+        except ValueError:
+            return None
+        return FnCfg(
+            name=f"FUN_{gseg:04x}_{off:04x}",
+            gseg=gseg, off=off,
+            call="cdecl32" if self.target.layout.flat else "near-cdecl",
+            generator=None, in_cols=[], out=["ax"],
+        )
 
 
 def _parse_addr(spec: str | int, flat: bool = False) -> tuple[int, int]:

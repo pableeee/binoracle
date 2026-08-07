@@ -112,3 +112,18 @@ def test_cli_probe(synthetic_project, capsys):
     out = capsys.readouterr().out
     assert "add (FUN_1000_0010)" in out
     assert "ds:0010" in out and "ds:0014" in out
+
+
+def test_declared_args_with_no_generator_says_so(synthetic_project):
+    """`abi` and `probe` run a single empty case, which cannot satisfy a
+    declared `args`. That has to read as a config problem, not a crash."""
+    import dataclasses
+    from binoracle.runner import Runner
+
+    cfg = config.load(synthetic_project)
+    name = next(iter(cfg.fns))
+    cfg.fns[name] = dataclasses.replace(cfg.fns[name], generator=None,
+                                        arg_names=("power",))
+    runner = Runner(cfg, name, require_generator=False)
+    with pytest.raises(ValueError, match="declared in `args`"):
+        runner.eval({})

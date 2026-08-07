@@ -58,8 +58,26 @@ def test_fn(cfg, tmp_path):
     assert fn.generator == tmp_path / "gen" / "step.py"
     assert fn.rust_const == "SPEED_VECTORS"
     assert fn.max_insns == 2_000_000                  # default
-    with pytest.raises(KeyError):
+    with pytest.raises(config.UnknownFunction):
         cfg.fn("nope")
+
+
+def test_a_bare_address_is_a_function(cfg):
+    """The first question about an unidentified routine is what it touches,
+    and that comes before there is anything to declare."""
+    fn = cfg.fn("1001:c6f6")
+    assert (fn.gseg, fn.off) == (0x1001, 0xC6F6)
+    assert fn.name == "FUN_1001_c6f6"
+    assert fn.generator is None and fn.out == ["ax"]
+    assert fn.call == "near-cdecl"          # the segmented target's default
+    # A declared name still wins over anything that looks like an address.
+    assert cfg.fn("step").off == 0xCB98
+
+
+def test_a_bad_name_is_not_silently_an_address(cfg):
+    for bad in ("nope", "zzzz:0000", "1001:", ":cb98"):
+        with pytest.raises(config.UnknownFunction):
+            cfg.fn(bad)
 
 
 def test_state_declarations(cfg):

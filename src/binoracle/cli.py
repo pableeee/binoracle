@@ -158,6 +158,18 @@ def _add_common(p: argparse.ArgumentParser) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point. Wraps `_main` so an undeclared function name reports
+    itself as an error rather than as a Python traceback: `[fn.*]` lookup
+    happens deep inside each command, and a stack trace is a bug report about
+    binoracle for what is a typo in an argument."""
+    try:
+        return _main(argv)
+    except config.UnknownFunction as e:
+        print(f"binoracle: {e.args[0]}", file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="binoracle", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"binoracle {__version__}")

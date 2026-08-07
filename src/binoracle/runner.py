@@ -139,6 +139,19 @@ class Runner:
         input on the stack, not in a global.
         """
         arg_names = self.fn.arg_names or []
+        missing = [name for name in arg_names if name not in case]
+        if missing:
+            # Reached most often with no generator at all — `abi` and `probe`
+            # both run a single empty case, which cannot satisfy a declared
+            # `args`. A raw KeyError here reads as a binoracle bug; it is a
+            # config that promises arguments nothing supplies.
+            raise ValueError(
+                f"{self.fn.name}: case supplies no value for "
+                f"{', '.join(repr(m) for m in missing)}, declared in "
+                f"`args`. Every name in `args` must be a key of the case — "
+                + ("declare a generator that yields them."
+                   if self.gen is None else
+                   "check the generator's `cases()` keys."))
         args = tuple(case[name] for name in arg_names)
 
         self.backend.reset()

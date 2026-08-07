@@ -170,10 +170,13 @@ The first question when reverse-engineering a routine is which globals it
 reads and which it writes. `binoracle probe` answers it by running the
 function, not by reading decompiler output.
 
-* **No generator required.** Point it at a bare address and it calls the
-  routine on the image's own initial state, tolerating a fault and reporting
-  what was touched before it died. This is the path aimed at the ~42
-  `unidentified` routines in sr2pc's symbol registry.
+* **No generator and no declaration required.** `binoracle probe 1001:c6f6`
+  resolves an undeclared address to a minimal function and calls the routine
+  on the image's own initial state, tolerating a fault and reporting what was
+  touched before it died. This is the path aimed at the ~42 `unidentified`
+  routines in sr2pc's symbol registry. Where the routine takes arguments the
+  call usually faults, and the report says outright that what follows is
+  evidence about where it ran away to — see `binoracle abi`.
 * **Auditing an existing generator.** It cross-checks the trace against
   `oracle.toml`: state the function touches that nothing declares (cases
   leave it at whatever the image held), and state the cases install that the

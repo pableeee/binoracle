@@ -8,10 +8,14 @@ the instruction responsible.
 
 Two uses, both real:
 
-* **Identifying an unknown function.** Point probe at an address with no
-  generator at all: it calls the routine on the image's own initial state and
-  reports what it touched. "Reads DS:0xa9c6 and DS:0xa55e, writes DS:0xb18e"
-  places a routine in a subsystem in seconds.
+* **Identifying an unknown function.** Point probe at a bare address —
+  `binoracle probe 1001:c6f6`, with no `[fn.…]` entry and no generator: it
+  calls the routine on the image's own initial state and reports what it
+  touched. "Reads DS:0xa9c6 and DS:0xa55e, writes DS:0xb18e" places a routine
+  in a subsystem in seconds. A routine that takes *arguments* is the limit of
+  this: called without any it reads whatever the stack held and usually runs
+  away, so when every case faults the report says outright that what follows
+  describes where it went rather than what it does.
 * **Auditing a generator you already have.** probe cross-checks the trace
   against `oracle.toml` and names state the function touches that you never
   declared (your cases leave it at whatever the image held), and state you
@@ -115,7 +119,10 @@ class ProbeReport:
         return shown + (f" +{extra}" if extra > 0 else "")
 
     def report(self, limit: int = 60) -> str:
-        lines = [f"{self.fn_name} ({self.ghidra}) — {self.cases} case(s)"]
+        ran = f"{self.cases} case(s)"
+        if self.faults:
+            ran += f" completed, {len(self.faults)} faulted"
+        lines = [f"{self.fn_name} ({self.ghidra}) — {ran}"]
         if not self.had_generator:
             lines.append("  no generator: called on the image's own initial "
                          "state, so only that one path was observed")
@@ -125,8 +132,18 @@ class ProbeReport:
             lines.append(f"  {len(self.outside)} address(es) written outside "
                          f"DGROUP (other segments)")
         if self.faults:
-            lines.append(f"  {len(self.faults)} case(s) faulted "
-                         f"(first: {self.faults[0]})")
+            lines.append(f"  first fault: {self.faults[0]}")
+        # Everything below is derived from instructions that executed. If no
+        # case ever returned, some of those instructions belong to whatever
+        # the routine ran away into, and reading the table as a description
+        # of *this* function is how a probe misleads instead of informing.
+        if self.faults and not self.cases:
+            lines.append(
+                "  ** every case faulted — the state below is what ran, not "
+                "necessarily what this function does. The usual cause is a "
+                "routine that takes arguments being called without any: try "
+                f"`binoracle abi {self.fn_name}` to determine the convention "
+                "from the binary, then declare `args` and a generator.")
 
         if self.accesses:
             lines.append("\nDGROUP state:")
