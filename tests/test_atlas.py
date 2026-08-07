@@ -254,3 +254,41 @@ def test_one_spelling_per_address(synthetic_project, tmp_path):
     assert (0, 0xA0) in built.functions
     assert FARCALLEE not in built.functions
     assert built.functions[(0, 0xA0)].callers == {FARCALLER}
+
+
+def test_the_work_list_covers_every_sweepable_bucket(built):
+    """A ladder that counts one bucket makes work in the others invisible,
+    and a progress number that cannot show progress is worse than none."""
+    fns = list(built.functions.values())
+    assert len(fns) >= 2, "need two functions to put in two buckets"
+    fns[0].bucket = "simulation"
+    for f in fns[1:]:
+        f.bucket = "renderer"
+
+    text = datamap.render(built)
+    assert "## The oracle work list" in text
+    header = next(l for l in text.splitlines() if l.startswith("| Rung |"))
+    assert "Simulation" in header and "Renderer" in header
+
+    # Both buckets are counted, and every function lands in exactly one column.
+    rows = [l for l in text.splitlines() if l.startswith("| 0 · discovered")
+            or l.startswith("| 1 · named") or l.startswith("| 2 · ported")
+            or l.startswith("| 3 · oracled")]
+    total = sum(int(c) for r in rows for c in r.split("|")[3:5])
+    assert total == len(fns)
+
+
+def test_a_bucket_with_no_functions_gets_no_column(built):
+    for f in built.functions.values():
+        f.bucket = "simulation"
+    header = next(l for l in datamap.render(built).splitlines()
+                  if l.startswith("| Rung |"))
+    assert "Simulation" in header and "Renderer" not in header
+
+
+def test_renderer_policy_says_its_arithmetic_is_sweepable(built):
+    """The old wording ('validated by pixel comparison, not by sweeping') was
+    the reason renderer work could not appear on the ladder at all."""
+    for f in built.functions.values():
+        f.bucket = "renderer"
+    assert "arithmetic must be oracled" in datamap.render(built)

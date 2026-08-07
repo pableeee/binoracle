@@ -15,9 +15,17 @@ from collections import Counter
 
 from ..atlas import Atlas
 
+#: Buckets whose functions are expected to end up under the oracle, and so
+#: get a rung ladder and a place on the work list. A bucket outside this set
+#: is not *unimportant* — it is validated some other way, or replaced.
+SWEEPABLE = ("simulation", "renderer")
+
 BUCKET_POLICY = {
     "simulation": "Must be oracled — sweepable logic, binoracle's job",
-    "renderer": "Validated by pixel/screenshot comparison, not by sweeping",
+    # Its *pictures* are judged by pixel comparison; its *numbers* are
+    # arithmetic ported statement-for-statement, which is exactly what a
+    # sweep can prove. Both, not either.
+    "renderer": "Pictures by pixel comparison — but the arithmetic must be oracled",
     "platform": "Asks DOS/BIOS for something; replaced wholesale by the host",
     "runtime": "C runtime; replaced by the host language's standard library",
     "unclassified": "**Needs a disposition** — no policy recorded yet",
@@ -149,36 +157,51 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
     out.append("")
 
     # --- the work list -----------------------------------------------------
-    sim = [f for f in fns.values() if f.bucket == "simulation"]
-    ladder = Counter(f.rung_name for f in sim)
-    out += ["## The simulation work list", "",
+    #
+    # Every sweepable bucket gets a column. One bucket's ladder cannot stand
+    # for the whole job: work done in a bucket with no column is invisible,
+    # and a progress number that cannot show progress is worse than none.
+    buckets_here = [b for b in SWEEPABLE if any(f.bucket == b for f in fns.values())]
+    todo_all = sorted(
+        (f for f in fns.values()
+         if f.bucket in buckets_here and f.ported and not f.oracled),
+        key=lambda f: (-len(f.callers), -f.insns))
+    ladders = {b: Counter(f.rung_name for f in fns.values() if f.bucket == b)
+               for b in buckets_here}
+
+    out += ["## The oracle work list", "",
             "Functions that must be oracled, and how far along each is. Every",
             "rung is *computed* — named from the symbol registry, ported from",
             "a citation in the port's own source, oracled from an `[fn.…]`",
-            "entry — so this cannot drift from reality.", "",
-            "| Rung | Meaning | Functions |", "|---|---|---|",
-            f"| 3 · oracled | swept against the binary | {ladder['oracled']} |",
-            f"| 2 · ported | reimplemented, but nothing proves it matches | "
-            f"{ladder['ported']} |",
-            f"| 1 · named | understood, not yet ported | {ladder['named']} |",
-            f"| 0 · discovered | nothing known beyond its address | "
-            f"{ladder['discovered']} |",
-            "",
-            "**Next up** — ported but unoracled, most depended-upon first.",
-            "These are reimplemented already, so an oracle is a generator away",
-            "and any divergence is a live bug in shipping code.", "",
-            "| Function | Callers | Insns | Reads | Writes |",
-            "|---|---|---|---|---|"]
-    todo = sorted((f for f in sim if f.ported and not f.oracled),
-                  key=lambda f: (-len(f.callers), -f.insns))
-    for fn in todo[:30]:
-        out.append(f"| `{fn.label}` | {len(fn.callers)} | {fn.insns} | "
-                   f"{len(fn.reads)} | {len(fn.writes)} |")
-    if not todo:
-        out.append("| — | — | — | — | every ported function has an oracle |")
-    elif len(todo) > 30:
-        out.append(f"| … and {len(todo) - 30} more | | | | |")
-    out.append("")
+            "entry — so this cannot drift from reality.", ""]
+    if not buckets_here:
+        out += ["No bucket in this image is classed as sweepable.", ""]
+    else:
+        head = " | ".join(b.capitalize() for b in buckets_here)
+        out += [f"| Rung | Meaning | {head} |",
+                "|---|---|" + "---|" * len(buckets_here)]
+        for rung, meaning in (
+                ("oracled", "swept against the binary"),
+                ("ported", "reimplemented, but nothing proves it matches"),
+                ("named", "understood, not yet ported"),
+                ("discovered", "nothing known beyond its address")):
+            counts = " | ".join(str(ladders[b][rung]) for b in buckets_here)
+            n = {"oracled": 3, "ported": 2, "named": 1, "discovered": 0}[rung]
+            out.append(f"| {n} · {rung} | {meaning} | {counts} |")
+        out += ["",
+                "**Next up** — ported but unoracled, most depended-upon first.",
+                "These are reimplemented already, so an oracle is a generator away",
+                "and any divergence is a live bug in shipping code.", "",
+                "| Function | Bucket | Callers | Insns | Reads | Writes |",
+                "|---|---|---|---|---|---|"]
+        for fn in todo_all[:30]:
+            out.append(f"| `{fn.label}` | {fn.bucket} | {len(fn.callers)} | "
+                       f"{fn.insns} | {len(fn.reads)} | {len(fn.writes)} |")
+        if not todo_all:
+            out.append("| — | — | — | — | — | every ported function has an oracle |")
+        elif len(todo_all) > 30:
+            out.append(f"| … and {len(todo_all) - 30} more | | | | | |")
+        out.append("")
 
     # --- functions ---------------------------------------------------------
     out += ["## Functions", "",
