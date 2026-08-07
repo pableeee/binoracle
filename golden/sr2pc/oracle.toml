@@ -84,6 +84,20 @@ a1be = "ds:0xa1be:u16"     # BIOS tick at call time
 "523c" = "ds:0x523c:u16"   # BIOS tick at previous call (elapsed = a1be - 523c)
 b18e = "ds:0xb18e:i16"
 
+# --- the career ladder (FUN_1001_975e and the book-keeping around it) ---
+# Six words at DS:0x479c. `career_eligibility` reads four of them; 0x479e
+# (division-1 wins) and 0x47a6 (career tier) it never touches, so they are
+# not declared as its inputs. All signed: a lost scheduled race subtracts
+# from the class counts and can put them below zero.
+races = "ds:0x479c:i16"    # races entered; read only as `>> 1` (arithmetic)
+a = "ds:0x47a0:i16"        # class-A wins
+b = "ds:0x47a2:i16"        # class-B wins
+gate = "ds:0x47a4:u16"     # the gate flag
+# The opponent slot table: 21 records of 0x12 bytes, each live unless its
+# first byte is 0xff. Declared as the whole block so a case can install it
+# in one write; only every 0x12th byte is ever read.
+slots = "ds:0xab89:u8[378]"
+
 # --- road projector camera (FUN_1dcb_062c and friends) ---
 a566 = "ds:0xa566:u16"     # camera height
 "9a56" = "ds:0x9a56:i16"   # horizon offset
@@ -244,6 +258,22 @@ out = ["mode8.strip", "mode8.strip_rev"]
 rust_const = "STRIP_VECTORS"
 rust_elem = "u16"
 rust_vis = "pub(super)"     # lands in sr2pc's cruise/course/vectors.rs
+
+# ---------------------------------------------------------------------------
+# FUN_1001_975e — `career_eligibility`, the gate over DS:0x479c..0x47a6.
+# Four callers, 66 instructions, no arguments: everything it decides on is
+# global state, which makes it the cheapest of the unoracled simulation code.
+[fn.career_eligibility]
+addr = "1001:975e"
+call = "near-cdecl"
+generator = "generators/career_eligibility.py"
+in = ["live", "a", "b", "gate", "races"]
+out = ["ax"]
+
+[fn.career_eligibility.emit]
+rust_const = "ELIGIBILITY_VECTORS"
+rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the whole-binary atlas.
