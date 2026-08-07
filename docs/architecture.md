@@ -168,6 +168,8 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `shrink.py` | minimize a divergent case |
 | `cov.py` | static CFG discovery + sweep coverage |
 | `probe.py` | which state a function reads and writes |
+| `atlas.py` | whole-binary inventory: call graph, globals, dispositions |
+| `emit/datamap.py` | renders an atlas as the document a project commits |
 | `cli.py` | `binoracle run/emit/diff/shrink/cov/probe` |
 
 ## Observation must not change the result

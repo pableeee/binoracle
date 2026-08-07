@@ -62,8 +62,12 @@ def _image() -> bytes:
         "C70614000300"      # 0x6b  mov word [0x14], 3
         "C3"                # 0x71  ret
     )
+    # 0x20  caller: call add (relative: 0x23 + 0xffed == 0x10); ret
+    # Exists so the atlas's call-graph walk has an edge to follow.
+    caller = bytes.fromhex("E8EDFF" "C3")
     img = bytearray(0x80)
     img[0x10:0x10 + len(add)] = add
+    img[0x20:0x20 + len(caller)] = caller
     img[0x30:0x30 + len(div)] = div
     img[0x50:0x50 + len(branchy)] = branchy
     return bytes(img)

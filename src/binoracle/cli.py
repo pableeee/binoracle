@@ -6,6 +6,7 @@
     binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
     binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
     binoracle probe  <fn> [-n N] [--seed S]                 state read/written
+    binoracle map    [-o FILE]                              whole-binary atlas
 
 `diff` exits 1 when the port disagrees with the binary, so it drops into CI.
 
@@ -73,6 +74,63 @@ def _shrink(cfg, args) -> int:
     return 0
 
 
+def _map(cfg, args) -> int:
+    """Build the atlas and write the document a project commits."""
+    from pathlib import Path
+
+    from . import atlas as atlas_mod
+    from .emit import datamap
+
+    seeds = Path(args.seeds) if args.seeds else cfg.map_seeds
+    if seeds is None:
+        print("no seed source: set [map].seeds in oracle.toml (any file that "
+              "mentions FUN_<seg>_<off>) or pass --seeds", file=sys.stderr)
+        return 2
+    if not seeds.exists():
+        print(f"seed file not found: {seeds}", file=sys.stderr)
+        return 2
+
+    curated = _curated_names(cfg.map_names)
+    result = atlas_mod.build(cfg, seeds, curated=curated)
+    text = datamap.render(result, title=args.title)
+
+    out = Path(args.out) if args.out else cfg.map_out
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text)
+        named = sum(1 for r in result.runs if r.is_named)
+        print(f"{out}: {len(result.functions)} functions "
+              f"(+{result.discovered} newly discovered), "
+              f"{result.globals_count} globals in {len(result.runs)} runs "
+              f"({named} named, {len(result.runs) - named} provisional), "
+              f"{100 * result.claimed_bytes / result.image_size:.0f}% of the "
+              f"image claimed")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _curated_names(path) -> dict[int, str]:
+    """Read `ds:0x871a = "course_ptr_table"` style names a human has settled.
+
+    Kept in the project that owns the knowledge, not in the tool — the tool
+    regenerates everything else, and would overwrite them.
+    """
+    if path is None or not path.exists():
+        return {}
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover
+        import tomli as tomllib
+    with open(path, "rb") as f:
+        doc = tomllib.load(f)
+    names: dict[int, str] = {}
+    for key, value in doc.get("names", {}).items():
+        text = key.split(":", 1)[-1]
+        names[int(text, 16)] = value
+    return names
+
+
 def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("fn", help="function name ([fn.<name>] in oracle.toml)")
     p.add_argument("-c", "--config", default="oracle.toml")
@@ -115,6 +173,14 @@ def main(argv: list[str] | None = None) -> int:
     p_cov = sub.add_parser("cov", help="which blocks the sweep actually reached")
     _add_common(p_cov)
 
+    p_map = sub.add_parser("map", help="whole-binary atlas: functions, "
+                                       "globals, dispositions, blind spots")
+    p_map.add_argument("-c", "--config", default="oracle.toml")
+    p_map.add_argument("-o", "--out", help="output file (default: [map].out, "
+                                           "else stdout)")
+    p_map.add_argument("--seeds", help="override [map].seeds")
+    p_map.add_argument("--title", default="Data map")
+
     p_probe = sub.add_parser("probe", help="which state the function reads/writes")
     _add_common(p_probe)
     p_probe.add_argument("--stack-window", type=lambda s: int(s, 0),
@@ -125,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     cfg = config.load(args.config)
+
+    if args.cmd == "map":
+        return _map(cfg, args)
 
     if args.cmd == "probe":
         from . import probe as probe_mod

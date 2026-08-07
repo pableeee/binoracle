@@ -210,6 +210,59 @@ silently omitted, and the "set but never touched" list carries an explicit
 caveat while any remain. Same policy as `cov`'s indirect branches: an honest
 denominator or none.
 
+## M6 — `map`: the whole-binary atlas ✅ (2026-08-07)
+
+Every other command answers a question about one function you already know
+about. This one answers "what is in here, and what have we not looked at?" —
+which reading code cannot answer, because reading only ever finds what you
+went looking for.
+
+Four static passes: **discover** (close the call graph from seeds, near and
+far calls), **account** (mark claimed bytes; the leftovers are padding, data,
+or undiscovered functions), **classify** (give every function a recorded
+disposition), **name** (inventory every global with its readers and writers,
+fuse consecutive slots used identically, propose provisional names).
+
+### Two findings that justify the whole exercise
+
+**Seeding is mandatory.** A call-graph walk from SR2's entry point finds
+**7 functions and stops** — the Borland runtime reaches `main` through a
+pointer, and static analysis cannot follow a value computed at runtime.
+Seeded from sr2pc's own symbol registry instead, the same walk reaches 443.
+Any tool that walks from the entry point and reports a percentage is lying.
+
+**The unmapped surface is larger than the mapped one.** From 277 documented
+functions the walk reaches **443** — so **166 functions nobody has written
+down** — touching **896 distinct globals**, against a registry that is mostly
+functions. Byte accounting puts 51% of the image inside a known function.
+
+| | SR2 |
+|---|---|
+| Functions reached (from 277 seeds) | 443 (+166 new) |
+| Globals touched | 896, in 713 runs |
+| Image claimed by known functions | 51% |
+| Call sites through a pointer | 1,741 |
+| Dispositions | 160 simulation · 135 renderer · 76 runtime · 71 platform |
+
+### Why bytes, not functions, are the denominator
+
+Counting functions cannot prove completeness — you never know the true total,
+which is the whole problem. The size of the file *is* a fact, so the atlas
+marks every byte claimed by a known function and lists what is left. Some is
+data; the rest is code reachable only through those 1,741 pointer calls.
+Either way each gap is finite and can be looked at, and the percentage cannot
+be fooled.
+
+### Provisional naming
+
+Unnamed globals get a `p_`-prefixed name derived **only from who touches
+them** — `p_move_other_car_shared3_r1` means "read by three functions, one of
+which is the traffic mover". Never from what the code appears to *mean*: a
+machine guess about purpose is exactly what hardens into a wrong assumption.
+Curated names live in the project that owns the knowledge
+(`sr2pc/docs/sr2-data-names.toml`) and are read back in, so the generated map
+can be regenerated freely without losing human work.
+
 ## Beyond (unscheduled, in likely order)
 
 * **Watcom register-calling ABI** — the realistic next customer for DOS

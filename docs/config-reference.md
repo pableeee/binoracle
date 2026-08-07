@@ -113,6 +113,53 @@ where the port has one.
 | `rust_elem` | `"i32"` | Element type of the emitted arrays (`"i16"`, `"i32"`, …). Must hold every value in the fixture. |
 | `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
 
+## `[map]` — the whole-binary atlas
+
+Read only by `binoracle map`; every key optional except `seeds`.
+
+| Key | Meaning |
+|---|---|
+| `seeds` | A file to scrape `FUN_<seg>_<off>` addresses from — typically the project's own symbol registry. Rows shaped `` | `FUN_1001_cb98` | `powertrain_step` | `` also contribute names. **Required**: a walk from the entry point alone stops as soon as the program dispatches through a pointer. |
+| `names` | Curated variable names, read back in so regeneration never loses human work. |
+| `out` | Where to write the generated document (overridden by `-o`). |
+
+```toml
+[map]
+seeds = "$SR2PC_ROOT/docs/sr2-symbols.md"
+names = "$SR2PC_ROOT/docs/sr2-data-names.toml"
+out   = "$SR2PC_ROOT/docs/sr2-data-map.md"
+```
+
+### `[map.segment.<ghidra-seg>]`
+
+What each 64 KB code chunk is for, and therefore how its functions must be
+validated. Any chunk left undeclared shows up as `unclassified`, which the
+report calls out — a function with no recorded policy is a gap, not a
+detail.
+
+```toml
+[map.segment.1001]
+label  = "game logic — hub, garage, economy, race sim, drive control"
+bucket = "simulation"
+```
+
+| Bucket | Meaning |
+|---|---|
+| `simulation` | Sweepable logic; must be oracled |
+| `renderer` | Validated by pixel comparison instead |
+| `platform` | Talks to the OS/BIOS; replaced wholesale by the host |
+| `runtime` | Language runtime; replaced by the host's standard library |
+
+Behaviour overrides location: a function that executes an interrupt is
+classified `platform` whatever chunk it sits in.
+
+### The curated names file
+
+```toml
+[names]
+"ds:871a" = "course_seg_ptr_0"   # evidence for the name goes in a comment
+```
+
 ## Column labels
 
 Emitted column headers use the *label* of a name — the part after the last

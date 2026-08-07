@@ -49,6 +49,7 @@ reverse-engineering / native port):
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
 | Basic-block sweep coverage (`cov`) | ✅ working |
 | State read/write tracing (`probe`) | ✅ working |
+| Whole-binary atlas (`map`) | ✅ working |
 | Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
 
 ## Install
@@ -208,6 +209,37 @@ project that owns this binary, yet the function reads them on every call.
 It needs no generator at all — point it at a bare address and it runs the
 routine on the image's own state, so an unidentified routine can be placed in
 a subsystem in seconds.
+
+## What's in here, and what haven't we looked at?
+
+Every command above asks about a function you already know about. `binoracle
+map` asks what the binary *contains* — because reading code only ever finds
+what you went looking for, and nothing tells you what you've missed.
+
+```
+$ binoracle map
+docs/sr2-data-map.md: 443 functions (+166 newly discovered), 896 globals in
+713 runs (34 named, 679 provisional), 51% of the image claimed
+```
+
+It seeds from your existing notes (any file mentioning `FUN_<seg>_<off>`),
+closes the call graph, and writes a Markdown document your project commits:
+every function with a **recorded disposition**, every global with its readers
+and writers, and the unclaimed byte ranges that are your discovery leads.
+
+Two design points worth knowing:
+
+- **Seeding is mandatory, not a convenience.** A walk from SR2's entry point
+  finds 7 functions and stops, because the C runtime reaches `main` through a
+  pointer. Seeded from the project's notes, the same walk reaches 443.
+- **Bytes are the denominator, not functions.** You never know the true
+  function count — that's the problem. The file size is a fact, so the atlas
+  reports what fraction of the image sits inside a known function, and lists
+  the gaps.
+
+Unnamed globals get provisional names derived only from *who touches them*
+(`p_move_other_car_shared3_r1`), never from what the code appears to mean.
+Curated names live in your repo and are read back in.
 
 ## Documentation
 

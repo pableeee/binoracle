@@ -58,6 +58,13 @@ class Config:
     structs: dict[str, tuple[str, dict[str, str]]]  # name -> (base, fields)
     words: dict[str, str]                   # name -> "ds:0x…:i16"
     fns: dict[str, FnCfg] = field(default_factory=dict)
+    # `[map]` — the whole-binary atlas (see atlas.py). Optional; only `map`
+    # reads these.
+    map_seeds: Path | None = None
+    map_names: Path | None = None
+    map_out: Path | None = None
+    map_labels: dict[int, str] = field(default_factory=dict)
+    map_buckets: dict[int, str] = field(default_factory=dict)
 
     # ---- factories ---------------------------------------------------------
 
@@ -147,5 +154,17 @@ def load(path: str | Path) -> Config:
             banner=emit.get("banner"),
         )
 
+    m = doc.get("map", {})
+    labels: dict[int, str] = {}
+    buckets: dict[int, str] = {}
+    for seg_text, spec in m.get("segment", {}).items():
+        seg = int(seg_text, 16) - layout.ghidra_base
+        labels[seg] = spec.get("label", "")
+        buckets[seg] = spec.get("bucket", "unclassified")
+
     return Config(root=root, target=target, regions=regions,
-                  structs=structs, words=words, fns=fns)
+                  structs=structs, words=words, fns=fns,
+                  map_seeds=_resolve(root, m["seeds"]) if "seeds" in m else None,
+                  map_names=_resolve(root, m["names"]) if "names" in m else None,
+                  map_out=_resolve(root, m["out"]) if "out" in m else None,
+                  map_labels=labels, map_buckets=buckets)

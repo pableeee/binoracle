@@ -136,3 +136,73 @@ out = [
 [fn.traffic_mover.emit]
 rust_const = "MOVER_VECTORS"
 rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
+# `binoracle map` — the whole-binary atlas.
+#
+# Seeds come from sr2pc's own symbol registry: any file mentioning
+# FUN_<seg>_<off> works, so the project's existing notes bootstrap the walk
+# without a new export step. Seeding is required — SR2 reaches `main` through
+# a pointer, so a walk from the entry point alone finds 7 functions and stops.
+[map]
+seeds = "$SR2PC_ROOT/docs/sr2-symbols.md"
+names = "$SR2PC_ROOT/docs/sr2-data-names.toml"
+out = "$SR2PC_ROOT/docs/sr2-data-map.md"
+
+# What each 64 KB code chunk is for, and therefore how its functions must be
+# validated. From sr2pc/docs/sr2-symbols.md's segment table.
+[map.segment.1001]
+label = "game logic — hub, garage, economy, race sim, drive control"
+bucket = "simulation"
+
+[map.segment.1dcb]
+label = "the renderer — road engine, course generators, mode-8"
+bucket = "renderer"
+
+[map.segment.2a21]
+label = "library/runtime — loaders, palette, UI, RNG, heap"
+bucket = "runtime"
+
+[map.segment.3925]
+label = "the drive-in heads-up race"
+bucket = "simulation"
+
+[map.segment.36c0]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.3719]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.3f32]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.4236]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.43e5]
+label = "sprite-scaler plane helper"
+bucket = "renderer"
+
+[map.segment.43f8]
+label = "sprite-scaler plane helper"
+bucket = "renderer"
+
+[map.segment.4422]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.4458]
+label = "video driver"
+bucket = "platform"
+
+[map.segment.4488]
+label = "sprite-scaler plane helper"
+bucket = "renderer"
+
+[map.segment.44b0]
+label = "Borland C runtime — int86x, string formatting, 32-bit muldiv"
+bucket = "runtime"
