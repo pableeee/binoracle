@@ -454,6 +454,47 @@ each; it is the most thoroughly oracled target that exists. It scores
 **0.5%** — 1514 of 288912 bytes — and 87.4% of the bytes in functions anyone
 has written cases for. Both are true. Nothing before this could say either.
 
+## M10 — floats ✅ (2026-08-07)
+
+Float state, float arguments, float returns, and a written comparison policy
+(gaps.md G4 and U4). The blocker for physics targets: M8 could *call*
+Carmageddon's routines but could not record a float one returned.
+
+**Exit criterion — met on a real routine.** `FUN_000a2a46` in `CARMA.EXE` is
+Watcom's float rounding helper — it saves the FPU control word, forces
+round-toward-zero, `frndint`s, restores — with argument and result both in
+ST(0). It matches trunc-toward-zero on **400/400 swept cases**, and
+`trunc(-0.5) == -0.0`. That last one is the whole milestone in one value:
+signed zero survives only if the float argument, the x87 stack, the return
+decode and the fixture all keep bit patterns.
+
+### What the gap entry missed
+
+G4 listed five layers to change and omitted **float arguments**. A tool that
+reads float state and decodes float returns still cannot call a routine that
+takes its argument in ST(0), which is where Watcom puts them — so the first
+real float function found was uncallable. Declared via `argtypes`, never
+inferred from the value: a generator that happens to yield `1` for a float
+argument would otherwise switch conventions mid-sweep.
+
+Also learned: **Unicorn's `ST0` register cannot be read.** It returns a bare
+64-bit mantissa with no exponent or sign, so the value is not reconstructible
+from registers. The ABI instead makes the target execute the `fstp` a
+compiler would — exact, and the path the original program takes anyway.
+
+### U4, and the bug that proved the metric
+
+Tolerance is **ULPs, not a relative epsilon** — an epsilon calibrated near
+1.0 is meaningless near 1e300 and absurd near a denormal, and a physics sweep
+visits all three. The first implementation reported `+0.0` and `-0.0` as 2⁶⁴
+steps apart, because `-0.0` is the most negative bit pattern and the naive
+sign-magnitude mapping wraps around zero instead of reflecting through it.
+Caught by the test that existed to catch it.
+
+Policy, now enforced: `[tolerance]` is honoured by `diff` and never consulted
+by `emit`. B1 and B2 stay stated in bytes; the slack lives only where the
+80-vs-64-bit mismatch between a 1990s binary and a modern port is structural.
+
 ## Beyond (unscheduled, in likely order)
 
 The capability gaps below are enumerated with their closure criteria in
@@ -470,9 +511,10 @@ target is therefore conditionally oracle-able — the condition being G8,
 refusing a function whose swept path reaches an instruction the backend
 cannot execute faithfully.
 
-* **Float state** (gaps.md G4) — `f32`/`f64` in the type grammar, a declared
-  return type, and U4's comparison policy. The blocker for physics targets:
-  M8 can *call* Carmageddon's routines but cannot record a float they return.
+* **64-bit integer returns** — `ret` decodes EAX only, so an `i64` returned
+  in EDX:EAX is unhandled. Small, and the next thing a real sweep will hit.
+* **Multi-float argument ordering** — implemented, unverified beyond the
+  first; flagged at the line that would be wrong.
 * **ELF/PE loaders** — now one loader each rather than a redesign…
 * **Reference-build backend** — …and they'd arrive together with it: an
   oracle that is a compiled known-good library (ReGameDLL shape), no

@@ -9,11 +9,42 @@ as wide as you have patience for, and hand a divergence straight to `shrink`.
 
 from __future__ import annotations
 
+import math
+import struct
 from dataclasses import dataclass, field
 from typing import Any
 
 from .runner import Runner
 from .shim import Shim
+
+
+def ulps_apart(a: float, b: float, width: int = 8) -> float:
+    """Distance between two floats in representable steps.
+
+    Not a relative epsilon: an epsilon that is sane near 1.0 is meaningless
+    near 1e300 and absurd near a denormal, and a physics sweep visits all
+    three. Counting representable values is scale-free.
+
+    NaN equals only NaN (payload ignored — a port is not obliged to reproduce
+    one); infinities equal only the same infinity. Anything else paired with
+    them is infinitely far apart, never "close enough".
+    """
+    if math.isnan(a) or math.isnan(b):
+        return 0.0 if (math.isnan(a) and math.isnan(b)) else math.inf
+    if math.isinf(a) or math.isinf(b):
+        return 0.0 if a == b else math.inf
+    fmt, ifmt = ("<d", "<q") if width == 8 else ("<f", "<i")
+    ia = struct.unpack(ifmt, struct.pack(fmt, a))[0]
+    ib = struct.unpack(ifmt, struct.pack(fmt, b))[0]
+    # Map the sign-magnitude encoding onto a monotone integer line. The
+    # negatives must reflect *through* zero: -0.0 has the most-negative bit
+    # pattern, so a naive `top - i` puts it 2**64 steps from +0.0 rather than
+    # 0. `-top - i` sends -0.0 to 0 and -5e-324 to -1, one step below +0.0's
+    # neighbour, which is what they actually are.
+    top = 1 << (width * 8 - 1)
+    ia = -top - ia if ia < 0 else ia
+    ib = -top - ib if ib < 0 else ib
+    return float(abs(ia - ib))
 
 
 @dataclass
@@ -52,11 +83,35 @@ class DiffReport:
         return f"{n - bad}/{n} cases match — {bad} divergent{skip}"
 
 
-def compare(oracle_out: dict, port_out: dict, out_cols: list[str]) -> list[str]:
+def compare(oracle_out: dict, port_out: dict, out_cols: list[str],
+            tolerance: dict[str, int] | None = None) -> list[str]:
     """Names that disagree. A variable the shim omits counts as divergent —
-    silence is not agreement."""
-    return [name for name in out_cols
-            if name not in port_out or port_out[name] != oracle_out[name]]
+    silence is not agreement.
+
+    **Tolerance is permitted here and nowhere else** (docs/gaps.md U4). A
+    1990s binary computes float intermediates at x87's 80 bits; a modern port
+    computes at 64. Both follow their specifications and the low bits differ,
+    so bit-exact comparison would report a correct port as broken. Declaring
+    `[tolerance] name = N` accepts a disagreement of up to N representable
+    steps for that variable — per variable, never global, and never applied
+    when emitting a fixture, where the record must stay exactly what the
+    original did.
+    """
+    tolerance = tolerance or {}
+    bad = []
+    for name in out_cols:
+        if name not in port_out:
+            bad.append(name)
+            continue
+        a, b = oracle_out[name], port_out[name]
+        if a == b:
+            continue
+        allowed = tolerance.get(name, 0)
+        if allowed and isinstance(a, float) and isinstance(b, float):
+            if ulps_apart(a, b) <= allowed:
+                continue
+        bad.append(name)
+    return bad
 
 
 def diverges(runner: Runner, shim: Shim, case: dict) -> bool:
@@ -65,7 +120,8 @@ def diverges(runner: Runner, shim: Shim, case: dict) -> bool:
     answer = shim.eval(case)
     if answer.skip:
         return False
-    return bool(compare(runner.eval(case), answer.out, runner.fn.out))
+    return bool(compare(runner.eval(case), answer.out, runner.fn.out,
+                        runner.cfg.tolerance))
 
 
 def run(runner: Runner, shim: Shim, n: int, seed: int,
@@ -87,7 +143,8 @@ def run(runner: Runner, shim: Shim, n: int, seed: int,
             continue
         report.checked += 1
         oracle_out = runner.eval(case)
-        fields = compare(oracle_out, answer.out, runner.fn.out)
+        fields = compare(oracle_out, answer.out, runner.fn.out,
+                         runner.cfg.tolerance)
         if fields:
             report.divergences.append(
                 Divergence(i, dict(case), oracle_out, answer.out, fields))

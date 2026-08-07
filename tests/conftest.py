@@ -222,9 +222,16 @@ def _image32() -> bytes:
     ftrans = bytes.fromhex("DD0510020000" "D9FE" "DB1D08020000" "C3")
     regleak = bytes.fromhex("893508020000" "BEEFBEADDE" "C3")
     fpu8 = bytes.fromhex("D9E8" * 8) + bytes.fromhex("DB1D08020000" "C3")
+    # fmul64 (cdecl32, ret = f64): fld qword[0x210]; fmul qword[0x218];
+    #                              fstp qword[0x230]; fld qword[0x230]; ret
+    # Leaves the product in ST0 *and* in memory, so the same call exercises
+    # both float paths: a declared f64 return value, and f64 named state.
+    fmul64 = bytes.fromhex("DD0510020000" "DC0D18020000"
+                           "DD1D30020000" "DD0530020000" "C3")
     img = bytearray(0x300)
     for off, code in ((0x10, add32), (0x30, watsum), (0x50, fmath),
-                      (0x70, ftrans), (0x90, regleak), (0xB0, fpu8)):
+                      (0x70, ftrans), (0x90, regleak), (0xB0, fpu8),
+                      (0xE0, fmul64)):
         img[off:off + len(code)] = code
     return bytes(img)
 
@@ -241,10 +248,14 @@ arch = "x86-32"
 a   = "lin:0x200:u32"
 b   = "lin:0x204:u32"
 sum = "lin:0x208:i32"
-fa  = "lin:0x210:u32"          # low half of a f64; state has no float type yet (G4)
+fa  = "lin:0x210:u32"          # halves, so the pre-G4 integer path stays tested
 fa_hi = "lin:0x214:u32"
 fb  = "lin:0x218:u32"
 fb_hi = "lin:0x21c:u32"
+x   = "lin:0x210:f64"          # the same eight bytes, declared as a float
+y   = "lin:0x218:f64"
+prod = "lin:0x230:f64"
+xs  = "lin:0x240:f32[3]"
 
 [fn.add32]
 addr = "0x10"
@@ -282,6 +293,14 @@ call = "cdecl32"
 generator = "gen32_empty.py"
 out = ["sum"]
 
+[fn.fmul64]
+addr = "0xe0"
+call = "cdecl32"
+ret = "f64"
+generator = "gen32_f64.py"
+in = ["x", "y"]
+out = ["prod", "ax"]
+
 [fn.fpu8]
 addr = "0xb0"
 call = "cdecl32"
@@ -309,6 +328,20 @@ def cases(rng, n):
         yield {"fa": alo, "fa_hi": ahi, "fb": blo, "fb_hi": bhi}
 '''
 
+GEN32_F64 = '''
+"""Float cases, including the values that decimal round-trips lose."""
+import math
+
+HARD = [0.0, -0.0, 1.0, -1.0, 0.1, 5e-324, 1e308, math.pi, float("inf")]
+
+def cases(rng, n):
+    for i in range(n):
+        if i < len(HARD):
+            yield {"x": HARD[i], "y": 2.0}
+        else:
+            yield {"x": rng.uniform(-1e6, 1e6), "y": rng.uniform(-1e3, 1e3)}
+'''
+
 GEN32_EMPTY = '''
 def cases(rng, n):
     for _ in range(n):
@@ -323,6 +356,7 @@ def synthetic32_project(tmp_path: Path) -> Path:
     (tmp_path / "oracle.toml").write_text(ORACLE32_TOML)
     (tmp_path / "gen32_add.py").write_text(GEN32_ADD)
     (tmp_path / "gen32_float.py").write_text(GEN32_FLOAT)
+    (tmp_path / "gen32_f64.py").write_text(GEN32_F64)
     (tmp_path / "gen32_empty.py").write_text(GEN32_EMPTY)
     return tmp_path / "oracle.toml"
 

@@ -108,7 +108,7 @@ functions under two different families sweeps correctly
 declared convention correctly is not the same as the declaration being
 true.
 
-### G4 — Every value in the system is an integer
+### G4 — Every value in the system is an integer — ✅ closed
 
 This is the deepest one, because it is not confined to a module.
 
@@ -127,9 +127,35 @@ Nothing here is wrong. It reflects every target the tool has ever swept.
 **Cost:** blocks any function that takes, returns, or mutates floating-point
 state — which on a 3D or physics target is most of the interesting ones.
 
-**Closed when:** the type grammar accepts `f32`/`f64`, `FnCfg` declares a
-return type, the emitter writes float fixtures as bit patterns (never
-decimal round-trips — B2), and **U4** has a written policy.
+**Closed by** float support through every layer named above, plus one the
+entry missed: **float *arguments***. `FUN_000a2a46` in Carmageddon — Watcom's
+rounding helper — takes its argument in ST(0) and returns there too, so a
+tool that can read float state and decode float returns still cannot call it.
+Declared `argtypes = ["f64"]`, never inferred from the value, because a
+generator that happens to yield `1` for a float argument would otherwise
+switch conventions mid-sweep.
+
+Exactness is the whole point and every layer preserves bit patterns:
+
+* `state.py` reads and writes with `struct`, no decimal step;
+* the ABI decodes an x87 return by making the target execute the `fstp` a
+  compiler would — Unicorn's `ST0` register reads back as a bare mantissa
+  with no exponent, so it cannot be reconstructed from registers at all;
+* fixtures carry finite floats as JSON numbers (shortest-round-trip repr is
+  exact under IEEE 754) and non-finite ones as `"nan"`/`"inf"`/`"-inf"`,
+  because `json` writes bare `NaN`/`Infinity` that a port's shim will refuse
+  to parse;
+* the Rust emitter writes `f64::from_bits(0x…)`, never decimal.
+
+`trunc(-0.5) == -0.0` on the real routine, 400/400 cases — the single value
+that proves the chain is exact rather than approximately right, since signed
+zero survives only if argument, x87 stack, return decode and fixture all keep
+bit patterns.
+
+Two things this did *not* close: 64-bit integer returns (`ret` decodes
+EAX only, so an `i64` return in EDX:EAX is unhandled), and float arguments
+beyond the first, whose x87 ordering is implemented but unverified — flagged
+at the line that would be wrong.
 
 ### G5 — Snapshot/reset copies all of memory
 
@@ -354,7 +380,7 @@ would be wrong for at least a fifth of any real Watcom target, silently.
 executed. Reported as a caveat with the block count, never folded into the
 verdict (B8).
 
-### U4 — That "the port matched" is a yes/no question
+### U4 — That "the port matched" is a yes/no question — ✅ closed
 
 B1 is stated in bytes: the golden fixtures are the specification, and any
 change that moves those bytes is a bug by definition. That rule is what makes
@@ -376,8 +402,26 @@ is permitted in `diff` — the live comparison against a port, where the
 stay intact; the fuzziness is confined to the one place that structurally
 needs it and is declared per variable, never global.
 
-**Closed when:** that policy (or a better one) is written into
-`config-reference.md` and `generators.md`, and enforced.
+**Closed by** the proposed policy, implemented and enforced: `[tolerance]`
+declares per-variable ULP slack that `diff` honours and `emit` never
+consults. B1 and B2 stay stated in bytes; the slack lives only where the
+80-vs-64-bit mismatch is structural.
+
+The metric is **ULPs, not a relative epsilon.** An epsilon calibrated near
+1.0 is meaningless near 1e300 and absurd near a denormal, and a physics sweep
+visits all three; counting representable steps is scale-free. Three
+properties fell out of getting it right, each now a test:
+
+* `+0.0` and `-0.0` are zero ULPs apart. The obvious sign-magnitude mapping
+  puts them 2⁶⁴ apart, because `-0.0` is the most negative bit pattern — the
+  negatives have to reflect *through* zero, not around it. This was a real
+  bug caught by the test.
+* NaN equals only NaN, ignoring payload — a port is not obliged to reproduce
+  one. An infinity equals only the same infinity; it is never "nearly" a
+  finite number, however large.
+* Tolerance never applies to integers (off by one is a bug, not rounding),
+  never covers a variable the shim omitted (silence is not agreement), and is
+  never global.
 
 ### U5 — That all mutable state lives in mapped memory — ✅ fixed on x86-32, still true of x86-16
 

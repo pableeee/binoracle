@@ -176,3 +176,27 @@ should compute it the same way.
    are gaps: branches of the real binary that nothing in your fixture
    exercises, so nothing proves the port implements them. Widening a case
    generator to reach one is usually a two-line change.
+
+
+## Float cases
+
+A generator may yield floats for any variable declared `f32`/`f64`, and for
+any argument declared `f32`/`f64` in `argtypes`. Two things to know.
+
+**The RNG discipline (B2) is unchanged and matters more.** Draw floats from
+the seeded `rng` only — `rng.uniform`, `rng.random` — and never from
+`random` module-level functions or anything clock-derived. A float sweep is
+just as reproducible as an integer one, and just as silently broken if it is
+not.
+
+**Sweep the values that break things.** Ordinary floats survive almost any
+implementation. What separates a real sweep from a decorative one is
+`-0.0`, denormals (`5e-324`), the smallest normal, values either side of a
+rounding boundary, infinities, and — where the function can face them —
+NaNs. Those are also where a port is most likely to differ, and where the
+emulator itself was measured least trustworthy (docs/gaps.md U1). A
+generator that only draws `rng.uniform(-1e6, 1e6)` will not find any of it.
+
+Writing an int into a float variable converts (`1` stores `1.0`), rather than
+reinterpreting the bit pattern — so a generator mixing the two produces the
+number it looks like it produces.

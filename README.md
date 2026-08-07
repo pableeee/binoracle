@@ -54,7 +54,7 @@ reverse-engineering / native port):
 | Whole-binary atlas (`map`) | ✅ working |
 | Verified-byte share + CI baseline (`verified`) | ✅ working |
 | Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
-| Float *state* (f32/f64 fixtures) | not supported ([G4](docs/gaps.md)) — though x87 arithmetic is now measured bit-exact against silicon, and the instructions that are not are refused rather than recorded |
+| Float state, arguments, returns (f32/f64) | ✅ working — bit-exact end to end; x87 arithmetic measured against silicon, and the instructions that disagree are refused rather than recorded ([gaps](docs/gaps.md)) |
 
 ## Install
 

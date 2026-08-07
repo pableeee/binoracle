@@ -40,6 +40,35 @@ class Flat32Abi:
     def place_args(self, uc, args: tuple[int, ...], push) -> None:
         raise NotImplementedError
 
+    #: fld dword [imm32] (D9 /0) and fld qword [imm32] (DD /0).
+    _FLD = {"f32": b"\xd9\x05", "f64": b"\xdd\x05"}
+
+    def _push_floats(self, backend, fn, args, scratch: int) -> tuple:
+        """Load declared float arguments onto the x87 stack; return the rest.
+
+        Watcom passes floating-point arguments on the 8087 stack, so a routine
+        that takes a float looks in ST(0) and never at a register or a stack
+        slot. They are loaded last-first, leaving `args[0]` in ST(0).
+
+        Ordering beyond the first float is *unverified*: only the
+        single-argument case has been checked against a real binary
+        (Carmageddon's `FUN_000a2a46`). If a multi-float routine ever
+        disagrees, this is the line to doubt.
+        """
+        uc = backend.uc
+        types = fn.arg_types or ()
+        floats = [(i, t) for i, t in enumerate(types) if t in self._FLD]
+        for i, kind in reversed(floats):
+            size = 4 if kind == "f32" else 8
+            slot = scratch + 0x20 + i * 8
+            uc.mem_write(slot, struct.pack("<f" if size == 4 else "<d",
+                                           float(args[i])))
+            stub = self._FLD[kind] + struct.pack("<I", slot)
+            uc.mem_write(scratch + 0x80, stub)
+            uc.emu_start(scratch + 0x80, scratch + 0x80 + len(stub))
+        return tuple(a for i, a in enumerate(args)
+                     if i >= len(types) or types[i] not in self._FLD)
+
     def call(self, backend: "Unicorn32Backend", fn: "FnCfg",
              args: tuple[int, ...] = ()) -> int:
         from unicorn import UcError
@@ -69,17 +98,17 @@ class Flat32Abi:
             sp -= 4
             uc.mem_write(sp, struct.pack("<I", value & 0xFFFFFFFF))
 
-        self.place_args(uc, args, push)
-        push(sentinel)
-        uc.reg_write(UC_X86_REG_ESP, sp)
-        uc.reg_write(UC_X86_REG_EIP, func_lin)
-
-        # FNINIT in the target's own address space, so the x87 stack depth
-        # cannot carry over between cases (U5). Executed, not faked, because
-        # Unicorn exposes no way to reset FPU state directly.
+        # FNINIT first, in the target's own address space, so the x87 stack
+        # depth cannot carry over between cases (U5) — and so that float
+        # arguments loaded next survive rather than being cleared. Executed,
+        # not faked, because Unicorn exposes no way to reset FPU state.
         scratch = sentinel + 0x100
         uc.mem_write(scratch, FNINIT)
         uc.emu_start(scratch, scratch + len(FNINIT))
+
+        rest = self._push_floats(backend, fn, args, scratch)
+        self.place_args(uc, rest, push)
+        push(sentinel)
         uc.reg_write(UC_X86_REG_ESP, sp)
         uc.reg_write(UC_X86_REG_EIP, func_lin)
 
@@ -100,7 +129,32 @@ class Flat32Abi:
                 f"{fn.name}: never reached the sentinel return (stopped at "
                 f"{eip:#010x} after <= {fn.max_insns} instructions — runaway "
                 f"loop, or wrong addr/convention?)")
+
+        if fn.ret in ("f32", "f64"):
+            return self._st0(backend, sentinel, fn.ret)
         return uc.reg_read(UC_X86_REG_EAX)
+
+    #: fstp dword [imm32] (DB /3) and fstp qword [imm32] (DD /3).
+    _FSTP = {"f32": b"\xd9\x1d", "f64": b"\xdd\x1d"}
+
+    def _st0(self, backend, sentinel: int, kind: str) -> float:
+        """Pop the x87 return value by making the target store it.
+
+        Unicorn's `ST0` register reads back as a bare 64-bit mantissa with no
+        exponent or sign, so the value cannot be reconstructed from it. Having
+        the target execute the same `fstp` a compiler would emit is exact —
+        verified to round-trip signed zero, denormals, infinities and NaN
+        unchanged — and it is the path the original program would take
+        anyway, including its rounding to the declared width.
+        """
+        uc = backend.uc
+        scratch = sentinel + 0x200
+        stub = self._FSTP[kind] + struct.pack("<I", scratch)
+        uc.mem_write(scratch + 0x40, stub)
+        uc.emu_start(scratch + 0x40, scratch + 0x40 + len(stub))
+        size = 4 if kind == "f32" else 8
+        raw = bytes(uc.mem_read(scratch, size))
+        return struct.unpack("<f" if kind == "f32" else "<d", raw)[0]
 
 
 class Cdecl32(Flat32Abi):

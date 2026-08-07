@@ -2,7 +2,7 @@
 
 import pytest
 
-from binoracle.state import StateMap, parse_loc, parse_type
+from binoracle.state import StateMap, VarType, parse_loc, parse_type
 
 
 class FakeMem:
@@ -33,10 +33,20 @@ def test_parse_type_arrays():
     assert (t.dims, t.count, t.byte_size) == ((5, 12), 60, 120)
 
 
-@pytest.mark.parametrize("bad", ["u15", "word", "u16[", "f32", "16u", ""])
+@pytest.mark.parametrize("bad", ["u15", "word", "u16[", "f16", "f8", "16u", ""])
 def test_parse_type_rejects(bad):
     with pytest.raises(ValueError):
         parse_type(bad)
+
+
+def test_parse_type_floats():
+    """`f32` used to be rejected — G4. There is no `f16`/`f8`, and refusing
+    them matters more than it looks: a typo that parsed would be read back as
+    a differently-sized integer with no complaint."""
+    assert parse_type("f32") == VarType(False, 4, (), is_float=True)
+    assert parse_type("f64").is_float
+    assert parse_type("f32[3]").dims == (3,)
+    assert parse_type("i64").elem_size == 8 and not parse_type("i64").is_float
 
 
 def test_parse_loc():

@@ -114,6 +114,8 @@ where the port has one.
 | `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
 | `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
 | `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the raw return value. |
+| `ret` | no | `"int"` | How to decode the return value: `"int"` (the accumulator) or `"f32"`/`"f64"` (the x87 stack). |
+| `argtypes` | no | all `"int"` | Parallel to `args`. `"f32"`/`"f64"` entries are passed on the x87 stack, where Watcom puts floats and where a float-taking routine looks. Declared, never inferred from the value. |
 | `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |
 
 > **`call` is a claim about the binary, and a wrong one does not announce
@@ -133,6 +135,25 @@ where the port has one.
 | `rust_const` | `"VECTORS"` | Name of the emitted `const`. |
 | `rust_elem` | `"i32"` | Element type of the emitted arrays (`"i16"`, `"i32"`, …). Must hold every value in the fixture. |
 | `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
+
+## `[tolerance]` — per-variable ULP slack for `diff`
+
+```toml
+[tolerance]
+"powertrain.speed" = 2      # accept up to 2 representable steps
+```
+
+A 1990s binary computes float intermediates at x87's 80 bits; a modern port
+computes at 64. Both follow their specifications and the low bits differ, so
+bit-exact live comparison reports a correct port as broken.
+
+**This is honoured by `diff` and ignored by `emit`.** A fixture records what
+the original binary did, exactly — B1 and B2 are stated in bytes, and the
+slack lives only where the mismatch is structural (docs/gaps.md U4).
+
+Measured in ULPs rather than a relative epsilon, because an epsilon
+calibrated near 1.0 is meaningless near 1e300 and absurd near a denormal.
+Integers are never tolerated; a missing variable is never tolerated.
 
 ## Fixtures directory (convention, not configuration)
 

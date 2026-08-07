@@ -136,3 +136,23 @@ These are errors, never silent passes:
 | Exits or closes stdout mid-run | `ShimError`, reporting the exit status |
 | Answer with neither `out` nor `skip` | `ShimError` |
 | Answer omitting one of the `out` variables | counted as a **divergence** — silence is not agreement |
+
+
+## Floating-point values on the wire
+
+Finite floats travel as JSON numbers. Shortest-round-trip decimal is exact
+under IEEE 754, so any conforming parser reads back the same double and
+nothing is lost.
+
+Non-finite values travel as the **strings** `"nan"`, `"inf"`, `"-inf"`, in
+both directions. `json` will happily write bare `NaN` and `Infinity`, which
+is not JSON and which `serde_json`, `encoding/json` and most other parsers
+refuse — a fixture or a case that looked fine on the binoracle side would be
+unreadable by the port it exists for.
+
+A shim must therefore accept those three strings wherever it expects a float,
+and emit them rather than a bare literal. Everything else about a float value
+is ordinary JSON.
+
+Tolerance is applied on the binoracle side, from `[tolerance]` in
+oracle.toml; a shim answers with its exact result and never rounds to help.

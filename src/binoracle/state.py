@@ -7,9 +7,16 @@ arithmetic on game state.
 
 Type grammar (the string after the last ':' in a declaration):
 
-    u8 | i8 | u16 | i16 | u32 | i32          scalar
-    u16[5]                                   1-D array (5 elements)
-    u16[5][12]                               2-D array, row-major
+    u8 | i8 | u16 | i16 | u32 | i32 | u64 | i64     integer scalar
+    f32 | f64                                       IEEE binary32 / binary64
+    u16[5]                                          1-D array (5 elements)
+    u16[5][12]                                      2-D array, row-major
+
+Floats are read and written as their exact bit patterns — no decimal
+round-trip anywhere in the path — so -0.0, denormals, infinities and NaN
+payloads survive unchanged. That is B2: same seed and n must give the same
+bytes, and a value that loses its payload on the way through is a different
+value.
 
 Signedness is a *view*: an `i16` is stored as 16 little-endian bits like a
 `u16`, but reads sign-extend and writes mask. Declaring output fields signed
@@ -29,13 +36,31 @@ struct's own `base` declaration.
 from __future__ import annotations
 
 import re
+import struct
 from dataclasses import dataclass
 from math import prod
 
-_TYPE_RE = re.compile(r"^([ui])(8|16|32)((?:\[\d+\])*)$")
+_TYPE_RE = re.compile(r"^([uif])(8|16|32|64)((?:\[\d+\])*)$")
 _INDEX_RE = re.compile(r"^(.*?)((?:\[\d+\])+)$")
 
-_SIZES = {"8": 1, "16": 2, "32": 4}
+_SIZES = {"8": 1, "16": 2, "32": 4, "64": 8}
+_FLOAT_FMT = {4: "<f", 8: "<d"}
+
+
+def to_width(value: float, elem_size: int) -> float:
+    """Round a Python float to the declared storage width, as hardware would.
+
+    A double too large for an f32 becomes an infinity on real hardware;
+    `struct.pack` raises `OverflowError` instead. Propagating that would make
+    a generator explode on a legitimate input (1e308 into an f32 field) that
+    the original program handles by saturating.
+    """
+    if elem_size == 8:
+        return value
+    try:
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        return float("inf") if value > 0 else float("-inf")
 
 
 @dataclass(frozen=True)
@@ -43,6 +68,7 @@ class VarType:
     signed: bool
     elem_size: int          # bytes per element
     dims: tuple[int, ...]   # () for scalars
+    is_float: bool = False
 
     @property
     def count(self) -> int:
@@ -65,10 +91,13 @@ def parse_type(spec: str) -> VarType:
     m = _TYPE_RE.match(spec)
     if not m:
         raise ValueError(f"bad type spec {spec!r}")
-    signed = m.group(1) == "i"
-    elem_size = _SIZES[m.group(2)]
+    kind, width = m.group(1), m.group(2)
+    elem_size = _SIZES[width]
+    if kind == "f" and elem_size not in _FLOAT_FMT:
+        raise ValueError(f"bad type spec {spec!r}: floats are f32 or f64 "
+                         f"(there is no f{width})")
     dims = tuple(int(d) for d in re.findall(r"\[(\d+)\]", m.group(3)))
-    return VarType(signed, elem_size, dims)
+    return VarType(kind == "i", elem_size, dims, is_float=kind == "f")
 
 
 def parse_loc(spec: str, dgroup_lin: int, flat: bool = False) -> int:
@@ -95,8 +124,8 @@ def parse_loc(spec: str, dgroup_lin: int, flat: bool = False) -> int:
     raise ValueError(f"bad location kind {kind!r} in {spec!r}")
 
 
-def _flatten(value) -> list[int]:
-    if isinstance(value, int):
+def _flatten(value) -> list:
+    if isinstance(value, (int, float)):
         return [value]
     out: list[int] = []
     for v in value:
@@ -167,7 +196,10 @@ class StateMap:
                 raise KeyError(f"{name}: index {i} out of range on axis {axis} "
                                f"(0..{dim - 1})")
             flat = flat * dim + i
-        scalar = VarType(base.ty.signed, base.ty.elem_size, ())
+        # Carry `is_float` too: an element of an f32[4] is an f32, and losing
+        # that here would read the element back as a meaningless integer.
+        scalar = VarType(base.ty.signed, base.ty.elem_size, (),
+                         is_float=base.ty.is_float)
         return Var(name, base.lin + flat * base.ty.elem_size, scalar)
 
     def names(self) -> list[str]:
@@ -176,22 +208,40 @@ class StateMap:
     # ---- typed access ----------------------------------------------------
 
     def read(self, mem, name: str):
-        """Read a variable. Scalars -> int (sign-extended if declared signed);
-        arrays -> flat list of ints."""
+        """Read a variable. Scalars -> int or float; arrays -> flat list."""
         v = self.var(name)
         raw = bytes(mem.mem_read(v.lin, v.ty.byte_size))
-        vals = [int.from_bytes(raw[i:i + v.ty.elem_size], "little", signed=v.ty.signed)
-                for i in range(0, len(raw), v.ty.elem_size)]
+        if v.ty.is_float:
+            fmt = _FLOAT_FMT[v.ty.elem_size]
+            vals = [struct.unpack_from(fmt, raw, i)[0]
+                    for i in range(0, len(raw), v.ty.elem_size)]
+        else:
+            vals = [int.from_bytes(raw[i:i + v.ty.elem_size], "little",
+                                   signed=v.ty.signed)
+                    for i in range(0, len(raw), v.ty.elem_size)]
         return vals[0] if not v.ty.dims else vals
 
     def write(self, mem, name: str, value) -> None:
-        """Write a variable. Accepts an int (scalar), a flat list, or nested
-        lists matching the declared dims (flattened row-major). Values are
-        masked to the element width, so -1 into a u16 stores 0xFFFF."""
+        """Write a variable. Accepts a scalar, a flat list, or nested lists
+        matching the declared dims (flattened row-major). Integers are masked
+        to the element width, so -1 into a u16 stores 0xFFFF.
+
+        A float variable accepts an int too, and converts — writing `1` into
+        an `f32` stores 1.0f, not the bit pattern 0x00000001. The alternative
+        (reinterpreting) would let a generator that yields plain ints silently
+        produce denormal garbage.
+        """
         v = self.var(name)
         vals = _flatten(value)
         if len(vals) != v.ty.count:
             raise ValueError(f"{name}: expected {v.ty.count} value(s), got {len(vals)}")
-        mask = (1 << (v.ty.elem_size * 8)) - 1
-        raw = b"".join((x & mask).to_bytes(v.ty.elem_size, "little") for x in vals)
+        if v.ty.is_float:
+            fmt = _FLOAT_FMT[v.ty.elem_size]
+            raw = b"".join(
+                struct.pack(fmt, to_width(float(x), v.ty.elem_size))
+                for x in vals)
+        else:
+            mask = (1 << (v.ty.elem_size * 8)) - 1
+            raw = b"".join((int(x) & mask).to_bytes(v.ty.elem_size, "little")
+                           for x in vals)
         mem.mem_write(v.lin, raw)

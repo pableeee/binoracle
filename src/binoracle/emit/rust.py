@@ -8,16 +8,44 @@ golden comparisons anchor at the `const` line (see tests/test_golden_sr2pc.py).
 Column headers use *labels* (the last dot-segment of a name): the fixture
 knows `powertrain.speed`, the emitted comment says `speed`, matching both the
 old scripts and how the Rust side talks about the columns.
+
+Float element types emit `f32::from_bits(0x…)` rather than decimal literals —
+see `_lit`. No tolerance is applied here, ever: a fixture records what the
+original binary did, exactly. Tolerance belongs in `diff`, where the
+80-vs-64-bit mismatch between a 1990s binary and a modern port is structural
+(docs/gaps.md U4).
 """
 
 from __future__ import annotations
 
+import struct
+
 from ..config import FnCfg
 from ..fixture import Fixture
+
+_FLOAT_ELEMS = {"f32": ("<f", "<I", "f32"), "f64": ("<d", "<Q", "f64")}
 
 
 def _label(name: str) -> str:
     return name.split(".")[-1]
+
+
+def _lit(value, elem: str) -> str:
+    """Render one value as a Rust literal.
+
+    Floats are emitted as `f32::from_bits(0x…)`, never as decimal. A decimal
+    literal is a re-parse: it round-trips for ordinary values and quietly does
+    not for signed zero, denormals, and NaN payloads — the exact cases a sweep
+    is most likely to find and the ones S0 measured the emulator disagreeing
+    on. Bit patterns cannot lose anything, and B1 is stated in bytes.
+    """
+    spec = _FLOAT_ELEMS.get(elem)
+    if spec is None:
+        return str(value)
+    fmt, ifmt, ty = spec
+    bits = struct.unpack(ifmt, struct.pack(fmt, float(value)))[0]
+    width = 8 if ty == "f32" else 16
+    return f"{ty}::from_bits(0x{bits:0{width}x})"
 
 
 def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
@@ -36,8 +64,8 @@ def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
         f"[{fn.rust_elem}; {len(out_cols)}])] = &[",
     ]
     for i, o in fx.rows:
-        a = ", ".join(str(i[c]) for c in in_cols)
-        b = ", ".join(str(o[c]) for c in out_cols)
+        a = ", ".join(_lit(i[c], fn.rust_elem) for c in in_cols)
+        b = ", ".join(_lit(o[c], fn.rust_elem) for c in out_cols)
         lines.append(f"{indent}{indent}([{a}], [{b}]),")
     lines.append(f"{indent}];")
     return "\n".join(lines) + "\n"

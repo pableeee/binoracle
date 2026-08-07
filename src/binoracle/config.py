@@ -43,6 +43,17 @@ class FnCfg:
     # Case keys handed to the call as arguments rather than written to
     # memory: many routines take their input on the stack, not in a global.
     arg_names: tuple[str, ...] = ()
+    # How to decode the return value. Integer returns come back in the
+    # accumulator; `f32`/`f64` come back on the x87 stack and are stored out
+    # by the ABI. `void` means the reserved `ax` output column is meaningless
+    # and asking for it is a config error rather than a zero.
+    ret: str = "int"
+    #: Parallel to `arg_names`. "int" (default) means a register or stack
+    #: slot; "f32"/"f64" means the x87 stack, which is where Watcom passes
+    #: floats and where a float-taking routine looks for them. Declared, not
+    #: inferred from the value: a generator yielding `1` for a float argument
+    #: would otherwise silently switch conventions mid-sweep.
+    arg_types: tuple[str, ...] = ()
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
     rust_elem: str = "i32"       # element type of the emitted arrays
@@ -60,6 +71,10 @@ class Config:
     regions: dict[str, int]                 # name -> real segment
     structs: dict[str, tuple[str, dict[str, str]]]  # name -> (base, fields)
     words: dict[str, str]                   # name -> "ds:0x…:i16"
+    #: `[tolerance]` — per-variable ULP slack for `diff` only. Never consulted
+    #: when emitting a fixture: a fixture records what the original did,
+    #: exactly (docs/gaps.md U4).
+    tolerance: dict[str, int] = field(default_factory=dict)
     fns: dict[str, FnCfg] = field(default_factory=dict)
     # `[map]` — the whole-binary atlas (see atlas.py). Optional; only `map`
     # reads these.
@@ -174,6 +189,11 @@ def load(path: str | Path) -> Config:
         layout=layout,
     )
 
+    tolerance = {k: int(v) for k, v in doc.get("tolerance", {}).items()}
+    for name, ulps in tolerance.items():
+        if ulps < 0:
+            raise ValueError(f"[tolerance] {name} = {ulps}: must not be negative")
+
     regions = {name: r["seg"] for name, r in doc.get("region", {}).items()}
     structs = {name: (s["base"], dict(s["fields"]))
                for name, s in doc.get("struct", {}).items()}
@@ -191,6 +211,8 @@ def load(path: str | Path) -> Config:
             generator=_resolve(root, f_["generator"]) if "generator" in f_ else None,
             in_cols=list(f_.get("in", [])),
             arg_names=tuple(f_.get("args", [])),
+            ret=f_.get("ret", "int"),
+            arg_types=tuple(f_.get("argtypes", [])),
             out=list(f_.get("out", [])),
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
@@ -207,7 +229,7 @@ def load(path: str | Path) -> Config:
         buckets[seg] = spec.get("bucket", "unclassified")
 
     return Config(root=root, target=target, regions=regions,
-                  structs=structs, words=words, fns=fns,
+                  structs=structs, words=words, fns=fns, tolerance=tolerance,
                   map_seeds=_resolve(root, m["seeds"]) if "seeds" in m else None,
                   map_names=_resolve(root, m["names"]) if "names" in m else None,
                   map_out=_resolve(root, m["out"]) if "out" in m else None,
