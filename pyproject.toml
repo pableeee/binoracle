@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "binoracle"
+version = "0.1.0"
+description = "Differential testing for binaries you don't have source for"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Pablo Duco" }]
+requires-python = ">=3.10"
+dependencies = [
+    "unicorn>=2.0",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+binoracle = "binoracle.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,90 @@
+# binoracle config for sr2pc (Street Rod 2 reverse engineering / native port).
+#
+# This is the M1 golden target: `binoracle emit powertrain_step --seed 20260726`
+# must reproduce the SPEED_VECTORS fixture committed in sr2pc's traffic.rs
+# byte-identically (tests/test_golden_sr2pc.py).
+#
+# The binary itself is copyrighted game data and is NOT in this repo: the
+# image path resolves through $SR2PC_ROOT (default: ~/git/sr2pc in the test).
+# Addresses and layout facts come from sr2pc/tools/oracle/sr2emu.py and
+# sr2pc/docs/sr2-symbols.md.
+
+[target]
+image = "$SR2PC_ROOT/build/SR_UNPACKED.EXE"
+loader = "mz"
+arch = "x86-16"
+
+[target.layout]
+ghidra_base = 0x1000   # paragraphs Ghidra adds to CODE segments
+dgroup = 0x3e08        # real segment of DGROUP (physical 0x3e080)
+stack = "dgroup"       # SS == DS: small-model C, near pointers to stack locals
+sentinel = 0x9000      # far-return trap segment
+
+# The cruise course arrays live in their own segment, not DGROUP.
+[region.course]
+seg = 0x3726
+
+# The other car's powertrain struct at DS:0xa1e4. Output-read fields are
+# declared i16 (signed view) — the old script's hand-applied s16().
+[struct.powertrain]
+base = "ds:0xa1e4"
+
+[struct.powertrain.fields]
+speed = "0x00:i16"
+rpm = "0x0e:i16"
+band_hi = "0x12:i16"
+accel = "0x14:i16"
+gear = "0x18:i16"
+gear_count = "0x1c:u16"
+redline = "0x1e:u16"
+auto_shift = "0x22:u16"
+auto_flag = "0x24:u16"
+ratios = "0x34:u16[5]"      # per-gear ratio words
+ratio = "0x40:i16"
+band = "0x42:i16"
+bands = "0x44:u16[5][12]"   # 5 gears x 3 rows x (lo, hi, accel, pad)
+
+# Loose DGROUP words the controller branches on (names = DGROUP offsets,
+# matching sr2pc's docs/sr2-symbols.md and the generator's case keys).
+[words]
+a9c6 = "ds:0xa9c6:u16"
+a55e = "ds:0xa55e:u16"
+a100 = "ds:0xa100:u16"
+add6 = "ds:0xadd6:u16"
+a2aa = "ds:0xa2aa:u16"
+b7b4 = "ds:0xb7b4:u16"
+"9700" = "ds:0x9700:u16"
+"9704" = "ds:0x9704:u16"
+shift_rpm = "ds:0x9706:i16"
+a5f8 = "ds:0xa5f8:u16"
+a33c = "ds:0xa33c:u16"
+a2b0 = "ds:0xa2b0:u16"
+b8e4 = "ds:0xb8e4:u16"
+a56e = "ds:0xa56e:u16"
+ab2c = "ds:0xab2c:u16"
+"8014" = "ds:0x8014:i16"
+ad1c = "ds:0xad1c:u16"
+a1be = "ds:0xa1be:u16"     # BIOS tick at call time
+"523c" = "ds:0x523c:u16"   # BIOS tick at previous call (elapsed = a1be - 523c)
+b18e = "ds:0xb18e:i16"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
+[fn.powertrain_step]
+addr = "1001:cb98"
+call = "near-cdecl"
+generator = "generators/powertrain_step.py"
+in = [
+    "table", "speed", "rpm", "band", "band_hi", "accel", "gear", "ratio",
+    "shift_rpm", "a9c6", "a55e", "a100", "add6", "a2aa", "b7b4", "9700",
+    "a5f8", "a33c", "a2b0", "b8e4", "a56e", "ab2c", "8014", "ad1c",
+    "ticks", "b18e",
+]
+out = [
+    "powertrain.speed", "powertrain.rpm", "powertrain.band",
+    "powertrain.band_hi", "powertrain.accel", "powertrain.gear",
+    "powertrain.ratio", "shift_rpm", "8014", "b18e",
+]
+
+[fn.powertrain_step.emit]
+rust_const = "SPEED_VECTORS"

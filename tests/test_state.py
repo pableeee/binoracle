@@ -1,0 +1,94 @@
+"""Unit tests for the state variable grammar and typed memory access."""
+
+import pytest
+
+from binoracle.state import StateMap, parse_loc, parse_type
+
+
+class FakeMem:
+    """1 KiB of flat memory exposing the backend memory protocol."""
+
+    def __init__(self):
+        self.buf = bytearray(1024)
+
+    def mem_read(self, lin, n):
+        return bytes(self.buf[lin:lin + n])
+
+    def mem_write(self, lin, data):
+        self.buf[lin:lin + len(data)] = data
+
+
+def test_parse_type_scalars():
+    t = parse_type("u16")
+    assert (t.signed, t.elem_size, t.dims, t.byte_size) == (False, 2, (), 2)
+    assert parse_type("i16").signed
+    assert parse_type("u8").elem_size == 1
+    assert parse_type("i32").elem_size == 4
+
+
+def test_parse_type_arrays():
+    t = parse_type("u16[5]")
+    assert (t.dims, t.count, t.byte_size) == ((5,), 5, 10)
+    t = parse_type("u16[5][12]")
+    assert (t.dims, t.count, t.byte_size) == ((5, 12), 60, 120)
+
+
+@pytest.mark.parametrize("bad", ["u15", "word", "u16[", "f32", "16u", ""])
+def test_parse_type_rejects(bad):
+    with pytest.raises(ValueError):
+        parse_type(bad)
+
+
+def test_parse_loc():
+    assert parse_loc("ds:0x10", dgroup_lin=0x100) == 0x110
+    assert parse_loc("lin:0x46096", dgroup_lin=0x100) == 0x46096
+    with pytest.raises(ValueError):
+        parse_loc("es:0x10", dgroup_lin=0)
+    with pytest.raises(ValueError):
+        parse_loc("0x10", dgroup_lin=0)
+
+
+def test_scalar_roundtrip_and_sign():
+    sm = StateMap()
+    sm.add_word("u", "ds:0x10:u16", dgroup_lin=0)
+    sm.add_word("s", "ds:0x12:i16", dgroup_lin=0)
+    mem = FakeMem()
+
+    sm.write(mem, "u", 0xFFFB)
+    assert sm.read(mem, "u") == 0xFFFB          # unsigned view
+
+    sm.write(mem, "s", -5)                       # masked on write
+    assert sm.read(mem, "s") == -5               # sign-extended on read
+    assert mem.buf[0x12:0x14] == b"\xfb\xff"     # same bits either way
+
+
+def test_array_write_nested_and_flat():
+    sm = StateMap()
+    sm.add_word("m", "ds:0x20:u16[2][3]", dgroup_lin=0)
+    mem = FakeMem()
+
+    sm.write(mem, "m", [[1, 2, 3], [4, 5, 6]])   # nested, row-major
+    assert sm.read(mem, "m") == [1, 2, 3, 4, 5, 6]
+
+    sm.write(mem, "m", [9, 8, 7, 6, 5, 4])       # flat is equivalent
+    assert sm.read(mem, "m") == [9, 8, 7, 6, 5, 4]
+
+    with pytest.raises(ValueError):
+        sm.write(mem, "m", [1, 2, 3])            # wrong element count
+
+
+def test_struct_fields_resolve_against_base():
+    sm = StateMap()
+    sm.add_struct("pt", "ds:0x100", {"speed": "0x00:i16", "rpm": "0x0e:u16"},
+                  dgroup_lin=0x1000)
+    assert sm.var("pt.speed").lin == 0x1100
+    assert sm.var("pt.rpm").lin == 0x110E
+
+
+def test_undeclared_and_duplicate():
+    sm = StateMap()
+    sm.add_word("a", "ds:0x0:u16", dgroup_lin=0)
+    with pytest.raises(KeyError):
+        sm.var("nope")
+    with pytest.raises(ValueError):
+        sm.add_word("a", "ds:0x2:u16", dgroup_lin=0)

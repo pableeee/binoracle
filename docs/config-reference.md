@@ -1,0 +1,103 @@
+# oracle.toml reference
+
+One file per target binary, conventionally at the project root (the CLI's
+`-c/--config` defaults to `./oracle.toml`). Relative paths resolve against
+the toml's own directory; `$ENV_VARS` and `~` are expanded in the image and
+generator paths.
+
+A complete, production example: [`golden/sr2pc/oracle.toml`](../golden/sr2pc/oracle.toml).
+
+## `[target]`
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `image` | yes | — | Path to the binary. Env vars expanded (`"$SR2PC_ROOT/build/GAME.EXE"`), so copyrighted binaries can stay out of the repo. |
+| `loader` | no | `"mz"` | `"mz"` (DOS executable, header stripped, no relocation — see `loaders/mz.py` for why) or `"flat"` (raw bytes). |
+| `arch` | no | `"x86-16"` | Selects the backend. v1: `"x86-16"` only. |
+
+## `[target.layout]`
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `ghidra_base` | no | `0` | Paragraphs Ghidra adds to CODE segments (its image base). `FUN_1001_cb98` with base `0x1000` → real segment `0x0001`. Find it: entry-point `e_cs` vs Ghidra's entry segment. |
+| `dgroup` | yes | — | Real segment of the data group. Everything written `ds:0x…` resolves against it. **Not** rebased by `ghidra_base`. |
+| `stack` | no | `"dgroup"` | SS for calls: `"dgroup"` (SS == DS — the right answer for small-model C, see architecture.md) or a hex segment string like `"0x8000"`. |
+| `sentinel` | no | `0x9000` | Far-return trap segment. Must not contain anything executable. |
+| `mem_size` | no | `0x100000` | Flat emulated memory (1 MiB covers real mode). |
+| `sp` | no | `0xff00` | Initial SP, descending. Keep above the data your calls touch. |
+
+## `[region.<name>]`
+
+Named segments outside DGROUP that generators write raw (course arrays,
+level data, …).
+
+```toml
+[region.course]
+seg = 0x3726          # real segment
+```
+
+Generators reach them as `mem.region("course").write_u16(off, v)` /
+`.write_words(off, values)`.
+
+## `[struct.<name>]` — named structured state
+
+```toml
+[struct.powertrain]
+base = "ds:0xa1e4"                # or "lin:0x46096" (absolute escape hatch)
+
+[struct.powertrain.fields]
+speed  = "0x00:i16"               # offset : type
+ratios = "0x34:u16[5]"            # arrays: row-major
+bands  = "0x44:u16[5][12]"
+```
+
+Fields become variables named `<struct>.<field>` (`powertrain.speed`).
+
+### The type grammar
+
+```
+u8 | i8 | u16 | i16 | u32 | i32      scalar
+<type>[N]                            1-D array
+<type>[N][M]                         2-D array, row-major
+```
+
+Signedness is a **view** over the same bits: `i16` sign-extends on read and
+masks on write; `u16` reads raw. Declare output-read fields signed once here
+instead of remembering an `s16()` at every read site — the fixture, the
+emitters and (M3) the diff all see the declared view.
+
+## `[words]` — loose variables
+
+```toml
+[words]
+a9c6      = "ds:0xa9c6:u16"       # location : type
+shift_rpm = "ds:0x9706:i16"
+```
+
+Naming convention is yours; sr2pc names words by their DGROUP offset (so
+they cross-reference `docs/sr2-symbols.md`) and gives friendly names only
+where the port has one.
+
+## `[fn.<name>]` — one function under test
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `addr` | yes | — | `"gseg:off"`, hex, Ghidra convention (`"1001:cb98"` ↔ `FUN_1001_cb98`). |
+| `call` | no | `"near-cdecl"` | `"near-cdecl"` or `"far-cdecl"`. |
+| `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
+| `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
+| `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the raw return value. |
+| `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |
+
+### `[fn.<name>.emit]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `rust_const` | `"VECTORS"` | Name of the emitted `const`. |
+| `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
+
+## Column labels
+
+Emitted column headers use the *label* of a name — the part after the last
+dot (`powertrain.speed` → `speed`; `8014` → `8014`). Keep labels unique
+across `in`/`out` respectively; the (M3) shim protocol will speak full names.

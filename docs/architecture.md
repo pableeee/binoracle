@@ -1,0 +1,167 @@
+# Architecture
+
+binoracle is four small protocols and a run loop. Everything else is a
+concrete implementation of one of the four, or a renderer of the loop's
+output.
+
+```
+oracle.toml ──> Config ──┬──> Target    (binary bytes + address model)
+                         ├──> StateMap  (names ↔ typed locations)
+                         └──> FnCfg     (address, ABI, generator, in/out)
+
+generator.py ──> setup(mem) / cases(rng, n) / apply(mem, case)
+
+runner.run(cfg, fn, n, seed):
+    backend = Backend(target, abi)        # Unicorn today; the pluggable seam
+    setup(mem)                            # per-run constants (tables, course…)
+    backend.snapshot()                    # pristine baseline INCLUDING setup
+    for case in cases(rng, n):
+        backend.reset()                   # restore snapshot
+        apply(mem, case)                  # pokes, by name
+        backend.call(fn)                  # via Abi (sentinel-return trick)
+        read fn.out                       # peeks, by name, typed/signed
+    ──> Fixture (JSONL: header + rows)
+            ├──> emit.rust    → const tables for the port's test suite
+            ├──> Fixture.save → canonical JSONL
+            └──> (M3) shim diff / shrink
+```
+
+## The four protocols
+
+### 1. `Target` — the address model (`target.py`)
+
+Owns the load-module bytes and the segment math. The convention (inherited
+from sr2pc, where it was verified against the real DGROUP tables):
+
+* load module mapped at physical linear 0
+* a *real* segment S addresses physical `S*16`
+* Ghidra CODE segments carry an image base: `real = gseg - ghidra_base`
+* DGROUP's segment is already real — **never** rebased
+
+Getting these two conventions crossed is the classic first bug of every
+hand-rolled harness; the arithmetic lives in exactly one place so it can only
+be wrong in one place.
+
+### 2. `Backend` — reset / poke / call / peek (`backends/`)
+
+The seam that decides what binoracle can generalize to. The protocol is
+deliberately emulator-agnostic:
+
+```python
+snapshot()                  # capture pristine per-case baseline
+reset()                     # restore it
+mem_read(lin, n) / mem_write(lin, data)
+call(fn, args) -> int       # raw unsigned return value
+```
+
+v1 ships `unicorn16` (x86-16 real mode). Two other backend *shapes* already
+exist in the wild and are the generalization targets:
+
+* **reference-build** — a known-good reimplementation compiled and called
+  directly (the ReGameDLL oracle shape from decomp projects). No emulator at
+  all; "the oracle" is a library.
+* **trace** — a debugger-enabled emulator driven externally and scraped
+  (the SkyRoads dosbox-x pty harness shape). For state too entangled to set
+  up synthetically.
+
+Neither is scheduled; the point of the protocol is that adding one touches
+nothing above this seam.
+
+### 3. `Abi` — how to call one function (`abi/`)
+
+Builds the stack frame, points CS:IP at the function, arranges the **sentinel
+return**, extracts the return value. v1: 16-bit near/far cdecl.
+
+The sentinel-return trick (see `abi/cdecl16.py` for the full story): you
+can't breakpoint "the function returned", so you *choose* the return site —
+a fake return address pointing at a trap location emulation is told to stop
+at. Far calls trap on a whole reserved segment; near calls trap on offset
+0xFFF0 of the callee's own segment.
+
+A call that stops anywhere *other* than the sentinel (instruction budget
+exhausted, runaway loop, wrong address, wrong convention) **raises** — it
+does not return garbage AX. The hand-written predecessor silently returned
+AX here; this port closes that trap, and
+`tests/test_backend_synthetic.py::test_runaway_call_raises…` keeps it closed.
+
+### 4. `StateMap` — names for state (`state.py`)
+
+Resolves every declared variable (`[words]`, `[struct.*]`) to an absolute
+linear address plus a type. Everything above it speaks names
+(`powertrain.speed`), never addresses. Two properties worth calling out:
+
+* **Signedness is a declared view, not a call-site decision.** `i16` reads
+  sign-extend, writes mask. The predecessor scripts applied `s16()` by hand
+  at each read — forget one and your fixture silently records 65531 for -5.
+* **Arrays are first-class** (`u16[5][12]`, row-major, nested or flat
+  values), because real targets keep tables (gear ratios, band tables) that
+  cases must install.
+
+## The run loop's two non-obvious choices
+
+**Snapshot-after-setup.** `setup()` writes per-run constants; the snapshot is
+taken *after*, so every `reset()` restores binary image + constants in one
+memcpy. Semantically identical to the predecessor's fresh-emulator-per-case,
+and the reason a 240-case sweep runs in ~60ms instead of ~a minute. It also
+reverts anything the swept function scribbled anywhere — not just the fields
+someone remembered to re-poke.
+
+**Lazy case consumption.** `cases(rng, n)` is drawn one case at a time, each
+fully executed before the next — the same interleaving as the scripts this
+replaces, so a shared seed reproduces their exact sequences. Nothing else in
+the run touches the RNG. Reproducibility is the product; treat the RNG
+discipline as ABI.
+
+## Design decisions with scars attached
+
+These are inherited from the projects binoracle was extracted from; each one
+cost real debugging time there. They're encoded in defaults and docstrings:
+
+* **SS == DS by default** (`Layout.stack`). Small-model C passes near
+  pointers to stack locals into helpers that dereference them via DS. A
+  separate stack segment silently redirects those writes to DS:<offset>
+  garbage. (Discovered in sr2pc while porting the engine-power scaler; the
+  symptom was subtle value corruption, not a crash.)
+* **No relocation in the MZ loader** — deliberate; the load-base-relative
+  segment convention makes it unnecessary for calling functions. The failure
+  mode if a function chases a stored absolute far pointer, and the fix, are
+  documented in `loaders/mz.py`.
+* **No INT handling.** Nine swept subsystems in sr2pc never needed it.
+  When a target does, the hook belongs in the backend (an INT → handler
+  table), post-v1.
+* **Setup data goes into the fixture** (`meta.setup`). Synthetic tables used
+  to exist as *the same LCG recurrence maintained in two languages*, with a
+  comment begging them to stay in step. The fixture carrying the actual
+  values lets the port read instead of re-derive.
+
+## What lives where (module map)
+
+| Module | Role |
+|---|---|
+| `config.py` | oracle.toml → typed `Config`; factories for Target/StateMap/Abi |
+| `target.py` | `Layout` + `Target`: the address model |
+| `state.py` | type/location grammar, `StateMap`, typed reads/writes |
+| `loaders/` | binary file → load-module bytes (`mz`, `flat`) |
+| `backends/` | the Backend protocol; `unicorn16` |
+| `abi/` | the Abi protocol; `cdecl16` (near + far) |
+| `runner.py` | the run loop; `MemView`/`RegionView` (what generators see) |
+| `fixture.py` | canonical JSONL fixture format |
+| `emit/` | fixture renderers; `rust` (const tables) |
+| `gen.py` | tiny stdlib for generator modules (`lcg16`) |
+| `cli.py` | `binoracle run/emit` (+ `diff/shrink/cov` stubs, M3/M4) |
+| `shim.py`, `shrink.py`, `cov.py` | M3/M4 surfaces, typed ahead of implementation |
+
+## Growth axes (in intended order of arrival)
+
+1. **M3 — live diff + shrink** (`docs/shim-protocol.md`): the first
+   capability the predecessor scripts never had.
+2. **M4 — sweep coverage**: UC_HOOK_BLOCK over the swept function; unhit
+   blocks are the actionable "your generator never exercises this branch"
+   list.
+3. **Second ABI** (Watcom register-calling is the realistic next customer).
+4. **Second architecture/loader** (x86-32 + ELF/PE — the `decomp/` CS
+   binaries are the obvious candidate, likely arriving together with the
+   reference-build backend).
+
+Each of these lands behind an existing protocol; none should require
+touching the run loop.

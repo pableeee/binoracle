@@ -1,0 +1,59 @@
+"""x86-16 real-mode backend on Unicorn. The generalization of sr2pc's SR2Emu.
+
+Maps `Layout.mem_size` of flat memory, writes the load module at linear 0, and
+delegates calls to the configured Abi.
+
+Reset semantics: the runner calls `snapshot()` once after generator `setup()`
+has written per-run constants (tables, course data, …), then `reset()` before
+every case. Restoring the full image is semantically identical to the old
+scripts' fresh-emulator-per-case, just ~two orders of magnitude cheaper — and
+it correctly reverts anything the swept function scribbled on, DGROUP or not.
+
+Interrupts: there is no INT handling. Functions worth sweeping don't syscall
+mid-call (sr2pc swept nine subsystems without ever needing it). If a target
+does, the hook belongs here — a table of INT -> python handler — and that is
+explicitly post-v1 (docs/roadmap.md).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from ..target import Target
+
+if TYPE_CHECKING:
+    from ..abi import Abi
+    from ..config import FnCfg
+
+
+class Unicorn16Backend:
+    def __init__(self, target: Target, abi: "Abi") -> None:
+        from unicorn import Uc, UC_ARCH_X86, UC_MODE_16
+
+        self.target = target
+        self.abi = abi
+        self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        self.uc.mem_map(0, target.layout.mem_size)
+        self.uc.mem_write(0, target.lm)
+        self._snapshot: bytes | None = None
+
+    # ---- Backend protocol --------------------------------------------------
+
+    def snapshot(self) -> None:
+        self._snapshot = bytes(self.uc.mem_read(0, self.target.layout.mem_size))
+
+    def reset(self) -> None:
+        if self._snapshot is None:
+            self.uc.mem_write(0, b"\x00" * self.target.layout.mem_size)
+            self.uc.mem_write(0, self.target.lm)
+        else:
+            self.uc.mem_write(0, self._snapshot)
+
+    def mem_read(self, lin: int, n: int) -> bytes:
+        return bytes(self.uc.mem_read(lin, n))
+
+    def mem_write(self, lin: int, data: bytes) -> None:
+        self.uc.mem_write(lin, data)
+
+    def call(self, fn: "FnCfg", args: tuple[int, ...] = ()) -> int:
+        return self.abi.call(self, fn, args)

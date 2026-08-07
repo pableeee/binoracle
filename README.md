@@ -1,0 +1,161 @@
+# binoracle
+
+**Differential testing for binaries you don't have source for.**
+
+You are reverse-engineering a binary — a DOS game, a firmware blob, a codec —
+and rewriting it as native code. How do you *prove* the rewrite matches, when
+you can't diff source and the port will never be byte-matching ASM?
+
+binoracle's answer: **the original binary is the specification, so execute
+it.** Load the real machine code into an emulator, call the actual function
+under test with thousands of controlled inputs, read back what it did, and
+turn those runs into fixtures your reimplementation is tested against.
+
+```
+                      oracle.toml            generator (.py)
+                 "what/where things are"   "what inputs matter"
+                            \                   /
+                             v                 v
+  original binary ──> [ binoracle: load, call, sweep, record ] ──> fixture
+                                                                      │
+                                              your port's test suite ─┘
+                                              (emitted Rust consts, JSONL,
+                                               or a live diff via a shim)
+```
+
+This is strictly stronger than tracing a live run: a sweep covers the whole
+input domain of a function in milliseconds, deterministically, headless.
+
+## Status
+
+Early but real. The core loop (load → sweep → fixture → emit) is implemented
+and proven against a production user: binoracle reproduces, **byte-identically**,
+the powertrain fixture that [sr2pc](../sr2pc)'s hand-written oracle harness
+generates from *Street Rod 2*'s original DOS executable (240 vectors through
+the real `FUN_1001_cb98` under Unicorn). That parity is a permanent CI test —
+see `tests/test_golden_sr2pc.py`.
+
+| Area | State |
+|---|---|
+| x86-16 real mode (Unicorn), MZ loader, near/far cdecl | ✅ working |
+| Named state (structs, words, arrays, signed views) | ✅ working |
+| Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
+| `diff` / `shrink` against a live port shim | 🔜 M3 ([roadmap](docs/roadmap.md)) |
+| Basic-block sweep coverage | 🔜 M4 |
+| Other architectures / loaders / ABIs | designed for, not built ([architecture](docs/architecture.md)) |
+
+## Install
+
+```sh
+git clone <this repo> && cd binoracle
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest        # unit tests run anywhere; the golden test needs an sr2pc checkout
+```
+
+Requires Python ≥ 3.10 and [Unicorn](https://www.unicorn-engine.org/) ≥ 2.0
+(installed automatically).
+
+## Quickstart
+
+Three pieces, three responsibilities:
+
+**1. `oracle.toml` — the facts.** Which binary, how memory is laid out, where
+the function lives, what the state is called:
+
+```toml
+[target]
+image  = "build/GAME_UNPACKED.EXE"
+loader = "mz"
+arch   = "x86-16"
+
+[target.layout]
+ghidra_base = 0x1000     # Ghidra's image base, in paragraphs
+dgroup      = 0x3e08     # the data segment everything is addressed against
+
+[struct.powertrain]
+base = "ds:0xa1e4"
+[struct.powertrain.fields]
+speed = "0x00:i16"       # i16 = stored as 16 bits, read back signed
+rpm   = "0x0e:i16"
+
+[words]
+ticks = "ds:0xa1be:u16"
+
+[fn.powertrain_step]
+addr = "1001:cb98"       # Ghidra's FUN_1001_cb98
+call = "near-cdecl"
+generator = "generators/powertrain_step.py"
+in  = ["speed", "rpm", "ticks"]
+out = ["powertrain.speed", "powertrain.rpm"]
+```
+
+**2. A generator — the domain knowledge.** A small Python module that knows
+what a *plausible* input state looks like (this is the one thing no tool can
+know for you):
+
+```python
+def cases(rng, n):
+    for _ in range(n):
+        speed = rng.randint(0, 130)
+        yield {"speed": speed, "rpm": 23 * speed, "ticks": rng.randint(0, 6)}
+
+def apply(mem, case):                       # optional; default is 1:1 pokes
+    mem.set("powertrain.speed", case["speed"])
+    mem.set("powertrain.rpm", case["rpm"])
+    mem.set("ticks", case["ticks"])
+```
+
+**3. The tool — everything else.**
+
+```sh
+binoracle run  powertrain_step -n 240 --seed 42          # sweep + summary
+binoracle emit powertrain_step --format rust -o fx.rs    # fixture for your port's tests
+binoracle emit powertrain_step --format jsonl -o fx.jsonl
+```
+
+The emitted Rust is a plain const table your test iterates over:
+
+```rust
+const SPEED_VECTORS: &[([i32; 26], [i32; 10])] = &[
+    ([0, 56, 1288, /* … */], [67, 1553, /* … */]),
+    // … one row per swept case: (inputs, what the real binary did)
+];
+```
+
+## Documentation
+
+| Doc | What's in it |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | The four protocols, data flow, design decisions and their scars |
+| [docs/config-reference.md](docs/config-reference.md) | Every `oracle.toml` key |
+| [docs/generators.md](docs/generators.md) | The generator contract, with the SR2 powertrain as the worked example |
+| [docs/shim-protocol.md](docs/shim-protocol.md) | The live-diff protocol a port implements (M3, spec ahead of code) |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones M1–M4 with exit criteria |
+
+## What binoracle is not
+
+- **Not for matching decompilations.** If your project proves equivalence by
+  compiling to byte-identical ASM (SM64-style), you have a stronger tool
+  already.
+- **Not a whole-program tester.** It validates *functions*, one at a time.
+  "Does the game feel right" is a different discipline (screenshot/pixel
+  oracles — deliberately out of scope here).
+- **Not a Ghidra replacement.** You still do the reverse engineering: finding
+  the function, naming its state, knowing its domain. binoracle turns that
+  knowledge into proof, it doesn't produce it.
+
+## Provenance
+
+Extracted from the validation machinery of [sr2pc](../sr2pc) (Street Rod 2 RE
+/ native port), which built the same harness shape twice before this and got
+tired of it — and informed by [SkyRoads-Codex](../SkyRoads-Codex)'s
+dosbox-debugger oracle, whose job the trace backend will eventually absorb.
+The lessons those projects paid for (SS==DS, the sentinel return, the Ghidra
+segment rebase) are documented where the code enforces them.
+
+No game data lives in this repository, ever. Golden tests locate a local
+sr2pc checkout via `$SR2PC_ROOT` and skip cleanly when it's absent.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
