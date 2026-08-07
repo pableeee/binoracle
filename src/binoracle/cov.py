@@ -110,7 +110,8 @@ class Coverage:
         pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "n/a"
 
         lines = [
-            f"{self.fn.name} ({self.fn.ghidra_name}) — {self.cases} cases",
+            f"{self.fn.name} ({self.fn.ghidra_name}) — {self.cases} "
+            f"case{'' if self.cases == 1 else 's'}",
             f"  blocks:       {nh}/{nb} ({pct(nh, nb)})",
             f"  instructions: {nhi}/{ni} ({pct(nhi, ni)})",
         ]
@@ -292,12 +293,18 @@ def measure(cfg: Config, fn_name: str, n: int, seed: int) -> Coverage:
 
     executed_lin: set[int] = set()
     runner.backend.trace_instructions(executed_lin)
+    # Count what ran, not what was asked for. A generator is free to yield
+    # fewer cases than `n` — an exhaustive grid ignores it, and a function
+    # with no inputs yields exactly one — and reporting the request would
+    # credit a single case with the confidence of 240.
+    ran = 0
     for case in runner.cases(n, seed):
         runner.eval(case)
+        ran += 1
 
     code_base = runner.target.real_seg(fn.gseg) * 16
     executed = {lin - code_base for lin in executed_lin}
     hit = {off for off in blocks if off in executed}
 
     return Coverage(fn=fn, blocks=blocks, hit=hit, executed=executed,
-                    unresolved=unresolved, cases=n, disasm=disasm)
+                    unresolved=unresolved, cases=ran, disasm=disasm)
