@@ -28,6 +28,16 @@ sentinel = 0x9000      # far-return trap segment
 [region.course]
 seg = 0x3726
 
+# Mode 8's hand-authored flag strip and its reversal, in the course segment
+# rather than DGROUP — the routine that writes them loads ES from DS:0x870e,
+# which the linker already fixed up to 0x3726 in the image.
+[struct.mode8]
+base = "course:0x4e62"
+
+[struct.mode8.fields]
+strip = "0x0000:u16[370]"
+strip_rev = "0x142c:u16[370]"   # 0x628e - 0x4e62
+
 # The other car's powertrain struct at DS:0xa1e4. Output-read fields are
 # declared i16 (signed view) — the old script's hand-applied s16().
 [struct.powertrain]
@@ -218,6 +228,22 @@ out = ["ax"]
 [fn.proj_y_back.emit]
 rust_const = "PROJ_Y_BACK_VECTORS"
 rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_33ac — `author_mode8_strip`, the 370-word mode-8 flag strip and its
+# reversal. No arguments and no inputs: its output is a constant, so the sweep
+# is a single case and the fixture is the whole function.
+[fn.author_mode8_strip]
+addr = "1dcb:33ac"
+call = "far-cdecl"
+generator = "generators/mode8_strip.py"
+in = []
+out = ["mode8.strip", "mode8.strip_rev"]
+
+[fn.author_mode8_strip.emit]
+rust_const = "STRIP_VECTORS"
+rust_elem = "u16"
+rust_vis = "pub(super)"     # lands in sr2pc's cruise/course/vectors.rs
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the whole-binary atlas.

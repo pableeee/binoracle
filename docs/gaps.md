@@ -93,6 +93,32 @@ return signed screen coordinates; the crawl curve does not.
 **What would close it:** `out = ["ax:i16"]`, or an `ret` type on `[fn.*]`.
 Until then a consumer signing the value itself is doing the tool's job.
 
+Now costing something measurable: sr2pc's shim carries an `ax()` helper whose
+only job is to fold the port's `i16` back through `u16` before answering, so
+that a projector aimed left of screen is not reported as a divergence at
+every negative X. That is the tool's conversion, written out by hand, in a
+consumer — the exact shape the gap predicted.
+
+### G-esseg — Writes through a segment register are attributed to DGROUP — open
+
+`probe` and the atlas resolve a memory write by its offset, assuming `DS`.
+`author_mode8_strip` (`FUN_1dcb_33ac`) loads `ES` from `DS:0x870e` — the far
+course segment — and writes the whole 370-word strip through it, so the map
+files those writes as DGROUP globals `p_author_mode8_strip_rw1` at `ds:4e90`
+and friends. Those addresses exist in DGROUP and mean something else there.
+
+Nothing downstream is wrong today: the `[fn.*]` entry declares the strip
+against `[region.course]` and reads it from the right place. But the atlas's
+global list carries a dozen provisional names pointing at the wrong segment,
+and any future reader who trusts them is being misled — which is B9's
+concern (a machine guess hardening into a wrong assumption) reached by a
+different route.
+
+**What would close it:** track the current segment register per write in the
+write hook, and either resolve against a declared `[region.*]` or refuse to
+name the global at all. Refusing is the cheaper half and the more honest one:
+a write whose segment is unknown should be counted and reported, not named.
+
 
 
 ### G1 — There is one address model, and it is 16-bit segmented — ✅ closed
