@@ -263,7 +263,12 @@ Curated names live in your repo and are read back in.
 
 - **Not for matching decompilations.** If your project proves equivalence by
   compiling to byte-identical ASM (SM64-style), you have a stronger tool
-  already.
+  already — [reccmp](https://github.com/isledecomp/reccmp) is the mature one,
+  and a 100% instruction match beats any finite sweep. That approach needs
+  your build to target the original's ISA with a compiler of the era, which
+  is exactly when it isn't available; see
+  [architecture.md](docs/architecture.md#related-work-where-this-sits) for
+  the trade in full.
 - **Not a whole-program tester.** It validates *functions*, one at a time.
   "Does the game feel right" is a different discipline (screenshot/pixel
   oracles — deliberately out of scope here).

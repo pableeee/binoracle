@@ -131,6 +131,43 @@ evidence that it can't happen.
 **Closed when:** a backend hook table maps interrupt → Python handler, driven
 by a target that actually needs it.
 
+### G7 — Nothing counts how much of the binary is actually verified
+
+`map` reports the fraction of the image claimed by known functions, on the
+argument that you never know the true function count so bytes are the only
+honest denominator (M6). That measures **discovery**.
+
+Nothing measures **verification**. There is no answer to "what fraction of
+this binary has been behaviorally validated," at any granularity. A project
+can tell you it has swept `powertrain_step` and `traffic_mover`; it cannot
+tell you what share of the target those two represent, or whether that share
+went up or down this week.
+
+Structural comparison tools solve this and make it their central artifact —
+a per-function match percentage over the whole binary, aggregated to a JSON
+baseline that CI fails against when it drops (see *Related work* in
+[architecture.md](architecture.md)). It is a project-management artifact as
+much as a technical one, and it is a large part of why decompilation projects
+sustain momentum across years.
+
+**The trap, and why this is not a copy job.** A function with a committed
+fixture is not thereby verified. If its sweep reached 60% of its basic
+blocks, 40% of that function has never executed under any test, and counting
+its bytes as verified reproduces exactly the dishonest denominator B8 exists
+to prevent — the same failure `cov` was built to expose, one level up.
+
+**Closed when:** a command reports verified bytes over image bytes with
+
+* an explicit, documented definition of "verified" (a committed fixture at a
+  recorded seed and n, or a passing `diff` against a shim, or both — the
+  strength of the claim differs and the report should say which),
+* the figure **weighted by `cov`**, or reported alongside it, so a
+  half-swept function cannot count as a whole one,
+* unverified bytes enumerated as leads, the way `map` lists unclaimed
+  ranges, and
+* a baseline file, so CI can fail on a regression rather than only on an
+  outright divergence.
+
 ---
 
 ## Unverified assumptions

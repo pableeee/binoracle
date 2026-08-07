@@ -221,3 +221,49 @@ ABI resolution that `Config.abi()` currently short-circuits; axis 2 needs the
 both need to know whether the emulator's floating-point arithmetic can be
 trusted, which nobody has established, because no function swept to date
 contains a single float instruction.
+
+## Related work: where this sits
+
+Verifying a reimplementation against a binary you have no source for splits
+into two approaches, and which one is available to you is decided by the
+target, not by preference.
+
+**Structural — compare the code.** Build your reimplementation, disassemble
+it alongside the original, and diff the instructions. A function is verified
+when its assembly matches. [reccmp](https://github.com/isledecomp/reccmp)
+(from the LEGO Island decompilation) is the mature example: functions are
+matched by source annotations (`// FUNCTION: LEGO1 0x100b12c0`), and it
+reports a per-function match percentage, plus vtable layout, global data
+placement, stack frames and DLL exports.
+
+**Behavioral — compare the results.** Execute the original, execute the
+reimplementation, compare outputs over a swept input domain. binoracle.
+
+The trade is stark, and worth stating plainly rather than defensively:
+
+* Structural comparison is **much cheaper per function** — annotate, build,
+  run, no human input beyond the annotation — and a 100% match is close to a
+  proof of equivalence. A passing sweep is evidence, which is weaker.
+* Structural comparison **requires your build to target the original's ISA
+  with a compiler of the era** (reccmp: "C++ compiled to 32-bit x86 with old
+  versions of MSVC… Other compilers, languages and architectures are not
+  supported"). That is inherent to the approach, not a roadmap item.
+* Structural comparison verifies **layout**, which is not a computation and
+  has nothing to sweep. binoracle cannot see it at all, and shouldn't try.
+* Behavioral comparison is the only option when the port is not a matching
+  decompilation — a different language, a different architecture, a
+  refactor — which is the case for every consumer binoracle has (sr2pc is
+  Rust) and most non-decomp ports.
+
+The two compose in one specific place. A structural project sitting at 94%
+knows *that* the remaining functions differ, not whether the difference
+matters — instruction scheduling versus a genuinely wrong answer. Sweeping
+exactly the non-matching list separates cosmetic from semantic, which neither
+approach does alone.
+
+What binoracle takes from that side of the family is the **denominator
+discipline**: reccmp's central artifact is a single number over the whole
+binary, tracked against a baseline, and it is a project-management artifact
+as much as a technical one. `map` already applies that instinct to
+*discovery* (bytes claimed by known functions). Applying it to *verification*
+is an open gap — see G7 in [gaps.md](gaps.md).
