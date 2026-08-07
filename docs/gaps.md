@@ -67,6 +67,34 @@ that would fail if the rendering changed.
 
 ## Capability gaps
 
+### G-fixture — One fixture cannot span several functions — open
+
+`check_projection.py` sweeps four projectors into a *single* Rust table with
+a function-name column, because they are the same shape at four addresses.
+binoracle models one `[fn.*]` per function and emits one const per function,
+so migrating that script reproduces every value (verified: all 1,920 rows
+identical) but not the committed table's *shape*.
+
+Consequence: the old script cannot be retired until either binoracle can
+emit a combined fixture, or the consuming test is restructured into four
+tables. The values are not in doubt; only the packaging.
+
+**What would close it:** an `[emit.group]` naming several functions to render
+as one table with a discriminator column — or a decision that restructuring
+the consumer is the right answer and this is not a gap at all.
+
+### G-ax — The return value has no declared signedness — open
+
+`out = ["ax"]` records the raw unsigned word. Every consumer so far has had
+to re-apply a sign conversion by hand, which is precisely the trap declared
+signedness closed for *state* (`i16` reads sign-extend). The projectors
+return signed screen coordinates; the crawl curve does not.
+
+**What would close it:** `out = ["ax:i16"]`, or an `ret` type on `[fn.*]`.
+Until then a consumer signing the value itself is doing the tool's job.
+
+
+
 ### G1 — There is one address model, and it is 16-bit segmented — ✅ closed
 
 `Layout` (`target.py`) is built entirely from x86-16 real-mode facts:

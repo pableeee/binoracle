@@ -74,6 +74,10 @@ a1be = "ds:0xa1be:u16"     # BIOS tick at call time
 "523c" = "ds:0x523c:u16"   # BIOS tick at previous call (elapsed = a1be - 523c)
 b18e = "ds:0xb18e:i16"
 
+# --- road projector camera (FUN_1dcb_062c and friends) ---
+a566 = "ds:0xa566:u16"     # camera height
+"9a56" = "ds:0x9a56:i16"   # horizon offset
+
 # --- traffic mover (FUN_1001_d4cc) state ---
 a9c8 = "ds:0xa9c8:i16"     # rival sub-segment position
 a9cc = "ds:0xa9cc:i16"     # rival lateral position
@@ -152,6 +156,67 @@ out = ["ax"]                # the reserved name for the return value
 
 [fn.rpm_to_speed.emit]
 rust_const = "CRAWL_CURVE"
+rust_elem = "i16"
+
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_062c — forward screen X. One of the four road projectors; they share
+# generators/projector.py, differing only in address.
+[fn.proj_x]
+addr = "1dcb:062c"
+call = "far-cdecl"
+generator = "generators/projector.py"
+args = ["z", "world", "bend"]
+in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
+out = ["ax"]
+
+[fn.proj_x.emit]
+rust_const = "PROJ_X_VECTORS"
+rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_0684 — forward screen Y. One of the four road projectors; they share
+# generators/projector.py, differing only in address.
+[fn.proj_y]
+addr = "1dcb:0684"
+call = "far-cdecl"
+generator = "generators/projector.py"
+args = ["z", "world", "bend"]
+in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
+out = ["ax"]
+
+[fn.proj_y.emit]
+rust_const = "PROJ_Y_VECTORS"
+rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_06ba — backward screen X (mirror). One of the four road projectors; they share
+# generators/projector.py, differing only in address.
+[fn.proj_x_back]
+addr = "1dcb:06ba"
+call = "far-cdecl"
+generator = "generators/projector.py"
+args = ["z", "world", "bend"]
+in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
+out = ["ax"]
+
+[fn.proj_x_back.emit]
+rust_const = "PROJ_X_BACK_VECTORS"
+rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_070e — backward screen Y (mirror). One of the four road projectors; they share
+# generators/projector.py, differing only in address.
+[fn.proj_y_back]
+addr = "1dcb:070e"
+call = "far-cdecl"
+generator = "generators/projector.py"
+args = ["z", "world", "bend"]
+in = ["mode", "cam_x", "cam_y", "horizon", "z", "world", "bend"]
+out = ["ax"]
+
+[fn.proj_y_back.emit]
+rust_const = "PROJ_Y_BACK_VECTORS"
 rust_elem = "i16"
 
 # ---------------------------------------------------------------------------
