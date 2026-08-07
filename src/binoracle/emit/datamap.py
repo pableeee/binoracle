@@ -79,20 +79,49 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
     out.append("")
 
     # --- discovery leads ---------------------------------------------------
-    big_gaps = sorted(atlas.gaps, key=lambda g: g[1] - g[0], reverse=True)[:20]
+    big_gaps = sorted(atlas.gaps, key=lambda g: g[1] - g[0], reverse=True)[:25]
+    unclaimed = sum(hi - lo for lo, hi in atlas.gaps)
     out += ["## Unclaimed regions (discovery leads)", "",
-            "Bytes between known functions that nothing accounts for. Some is",
-            "data or padding; the rest is code reached only through pointers,",
-            "which static analysis cannot follow. Each one is a finite place",
+            "Bytes between known functions that nothing accounts for:",
+            f"**{unclaimed:,} in {len(atlas.gaps)} regions**. Some is data or",
+            "padding; the rest is code reachable only through the indirect",
+            "calls static analysis cannot follow. Each one is a finite place",
             "to look.", "",
-            "| Region | Size | Follows |", "|---|---|---|"]
+            "*Looks like code* samples the region and asks whether",
+            "instructions keep decoding — data breaks down almost at once,",
+            "real code runs on. It ranks where to look; it is not a claim.", "",
+            "| Region | Size | Looks like code | Follows |",
+            "|---|---|---|---|"]
     for lo, hi in big_gaps:
         owner = max((f for f in fns.values() if f.hi == lo),
                     key=lambda f: f.hi, default=None)
-        out.append(f"| `{lo:#07x}`–`{hi:#07x}` | {hi - lo:,} B | "
+        score = atlas.gap_scores.get((lo, hi))
+        shown = "—" if score is None else f"{score * 100:.0f}%"
+        out.append(f"| `{lo:#07x}`–`{hi:#07x}` | {hi - lo:,} B | {shown} | "
                    f"{owner.label if owner else '—'} |")
     if not big_gaps:
-        out.append("| — | — | no gaps between claimed regions |")
+        out.append("| — | — | — | no gaps between claimed regions |")
+    out.append("")
+
+    # --- indirect calls ----------------------------------------------------
+    res = atlas.resolution
+    out += ["## Indirect calls", "",
+            "Calls whose destination is not written in the instruction. SR2's",
+            "dispatch tables sit in uninitialised memory — empty in the file,",
+            "filled at startup — so resolving them means *running* the",
+            "installer first and reading emulated memory after.", ""]
+    if atlas.init_report:
+        out += ["Initialisers run before resolving:", ""]
+        out += [f"* `{line}`" for line in atlas.init_report]
+        out.append("")
+    out += ["| | |", "|---|---|",
+            f"| Pointer slots resolved | {res.slots} |",
+            f"| Dispatch tables recovered | {len(res.tables)} "
+            f"({sum(n for _, _, n in res.tables)} entries) |",
+            f"| Entry points gained | {len(res.resolved)} |",
+            f"| Discovery rounds to fixpoint | {atlas.rounds} |"]
+    for reason, count in res.unresolvable.most_common():
+        out.append(f"| Unresolvable — {reason} | {count} |")
     out.append("")
 
     # --- the variables -----------------------------------------------------

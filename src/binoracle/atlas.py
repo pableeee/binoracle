@@ -116,6 +116,38 @@ class Run:
 
 
 @dataclass
+class IndirectSite:
+    """A call whose destination is not written in the instruction.
+
+    Three shapes, with very different prospects:
+
+    * **pointer slot** — `lcall dword ptr [0x86f8]`: the destination is stored
+      at a fixed address, so reading the image resolves it outright.
+    * **table** — `call word ptr [bx+0x1234]`: a dispatch table with a fixed
+      base and a runtime index. Scanning consecutive entries from the base
+      recovers the whole table.
+    * **stack or register** — `call [bp-102]`, `call ax`: the destination is a
+      local variable or a computed value. Nothing static can resolve these;
+      they are counted so the shortfall stays visible.
+    """
+    fn: FnKey
+    off: int                     # site offset within the segment
+    shape: str                   # "slot" | "table" | "stack" | "register"
+    disp: int = 0
+    far: bool = False
+    entry_size: int = 2
+    from_cs: bool = False        # operand read through CS, not DS
+
+
+@dataclass
+class Resolution:
+    resolved: set[FnKey] = field(default_factory=set)
+    tables: list[tuple[int, int, int]] = field(default_factory=list)  # base,size,n
+    slots: int = 0
+    unresolvable: Counter = field(default_factory=Counter)
+
+
+@dataclass
 class Atlas:
     functions: dict[FnKey, Function]
     runs: list[Run]
@@ -125,6 +157,10 @@ class Atlas:
     gaps: list[tuple[int, int]]         # unclaimed, between claimed regions
     image_size: int
     segment_labels: dict[int, str]
+    resolution: Resolution = field(default_factory=Resolution)
+    rounds: int = 1
+    init_report: list[str] = field(default_factory=list)
+    gap_scores: dict[tuple[int, int], float] = field(default_factory=dict)
 
     @property
     def claimed_bytes(self) -> int:
@@ -190,7 +226,7 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     break
                 ins = decoded[0]
                 groups, mnemonic = set(ins.groups), ins.mnemonic
-                fn.hi = max(fn.hi, base + off + ins.size)
+                fn.hi = max(fn.hi, min(base + off + ins.size, len(image)))
                 fn.lo = min(fn.lo, base + off)
 
                 if mnemonic.startswith("int") and mnemonic != "into":
@@ -215,6 +251,15 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                         target_fn = (seg, ins.operands[0].imm)
                     else:
                         fn.indirect_calls += 1
+                    # A far call whose operand bytes are really data yields a
+                    # nonsense segment. Left unchecked it invents a "function"
+                    # gigabytes past the end of the image, which then wrecks
+                    # the byte accounting the whole atlas rests on.
+                    if target_fn is not None:
+                        lin = target_fn[0] * 16 + target_fn[1]
+                        if not (0 <= lin < len(image)):
+                            target_fn = None
+                            fn.indirect_calls += 1
                     if target_fn and target_fn not in queued:
                         queued.add(target_fn)
                         work.append(target_fn)
@@ -236,6 +281,211 @@ def discover(cfg: Config, target, seeds: set[FnKey],
         fn.insns = len(visited)
         functions[fn.key] = fn
     return functions
+
+
+_STACK_REGS = {"bp", "sp"}
+_MAX_TABLE_ENTRIES = 512
+_MISSES_END_TABLE = 4
+
+
+def plausible_code(target, seg: int, off: int, code_segs: set[int]) -> bool:
+    """Does `seg:off` look like the start of a real function?
+
+    Deliberately strict. A wrong entry point invents a function that does not
+    exist, pollutes the byte accounting, and attributes globals to a routine
+    nobody wrote — worse than leaving a call site unresolved. Three gates:
+    the address is inside the image, the segment is one that already holds
+    known code, and the bytes there decode as a run of valid instructions.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+
+    if seg == 0 and off == 0:
+        return False
+    if code_segs and seg not in code_segs:
+        return False
+    lin = seg * 16 + off
+    if not (0 <= lin < len(target.lm) - 8):
+        return False
+
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    window = bytes(target.lm[lin:lin + 32])
+    if not window or window[0] in (0x00, 0xFF):
+        return False
+    decoded = list(md.disasm(window, off))
+    return len(decoded) >= 4
+
+
+class Memory:
+    """Where to read pointer values from.
+
+    Two sources, and the difference is the whole story for dispatch tables.
+    The **image** holds only initialised data — for SR2 that stops 34,832
+    bytes into the data area, and every dispatch table sits above that line,
+    so in the file they are simply *empty*. They are filled at startup, when
+    the program picks a driver for the hardware it finds and installs that
+    driver's function pointers.
+
+    So a table can only be read after running the code that fills it. Given
+    an `init` list, `Atlas` runs those routines under emulation first and
+    reads from **emulated memory** instead. Their faulting is expected and
+    harmless: SR2's driver selector asks the BIOS about the adapter and dies
+    when nothing answers — *after* it has written all twenty slots.
+    """
+
+    def __init__(self, target, backend=None) -> None:
+        self.target = target
+        self.backend = backend
+
+    def read(self, lin: int, size: int) -> bytes | None:
+        if self.backend is not None:
+            if not (0 <= lin < self.target.layout.mem_size - size):
+                return None
+            return self.backend.mem_read(lin, size)
+        if not (0 <= lin < len(self.target.lm) - size):
+            return None
+        return bytes(self.target.lm[lin:lin + size])
+
+
+def _read_ptr(memory: Memory, dgroup_lin: int, base_lin: int, disp: int,
+              size: int, from_cs: bool) -> tuple[int | None, int] | None:
+    """A code pointer: 4 bytes give segment:offset, 2 an offset in the
+    caller's own segment."""
+    raw = memory.read((base_lin if from_cs else dgroup_lin) + disp, size)
+    if raw is None:
+        return None
+    off = int.from_bytes(raw[0:2], "little")
+    seg = int.from_bytes(raw[2:4], "little") if size == 4 else None
+    return (seg, off)
+
+
+def collect_sites(target, functions: dict[FnKey, Function]) -> list[IndirectSite]:
+    """Re-scan discovered functions, classifying every indirect call site."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16, CS_GRP_CALL
+    from capstone.x86 import X86_OP_MEM, X86_OP_REG, X86_REG_CS
+
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    sites: list[IndirectSite] = []
+
+    for key, fn in functions.items():
+        base = fn.seg * 16
+        off = fn.off
+        end = min(fn.hi - base, 0x10000)
+        while off < end:
+            decoded = list(md.disasm(bytes(target.lm[base + off:base + off + 16]),
+                                     off, count=1))
+            if not decoded:
+                off += 1
+                continue
+            ins = decoded[0]
+            if (CS_GRP_CALL in set(ins.groups)
+                    and ins.mnemonic in ("call", "lcall") and ins.operands):
+                op = ins.operands[0]
+                far = ins.mnemonic == "lcall"
+                if op.type == X86_OP_REG:
+                    sites.append(IndirectSite(key, off, "register", far=far))
+                elif op.type == X86_OP_MEM:
+                    reg = (ins.reg_name(op.mem.base) or "") if op.mem.base else ""
+                    from_cs = op.mem.segment == X86_REG_CS
+                    if reg in _STACK_REGS:
+                        sites.append(IndirectSite(key, off, "stack", far=far))
+                    elif op.mem.base or op.mem.index:
+                        sites.append(IndirectSite(
+                            key, off, "table", disp=op.mem.disp & 0xFFFF,
+                            far=far, entry_size=op.size, from_cs=from_cs))
+                    else:
+                        sites.append(IndirectSite(
+                            key, off, "slot", disp=op.mem.disp & 0xFFFF,
+                            far=far, entry_size=op.size, from_cs=from_cs))
+            off += ins.size
+    return sites
+
+
+def resolve(target, functions: dict[FnKey, Function], dgroup_lin: int,
+            code_segs: set[int], memory: Memory | None = None) -> Resolution:
+    """Turn indirect call sites into function addresses where the binary says
+    what they point at."""
+    memory = memory or Memory(target)
+    out = Resolution()
+    sites = collect_sites(target, functions)
+    seen_tables: set[tuple[int, int]] = set()
+
+    for site in sites:
+        base_lin = site.fn[0] * 16
+        if site.shape in ("stack", "register"):
+            out.unresolvable[site.shape] += 1
+            continue
+
+        if site.shape == "slot":
+            ptr = _read_ptr(memory, dgroup_lin, base_lin, site.disp,
+                            site.entry_size, site.from_cs)
+            if ptr is None:
+                out.unresolvable["slot (unreadable)"] += 1
+                continue
+            seg, off = ptr
+            seg = site.fn[0] if seg is None else seg
+            if plausible_code(target, seg, off, code_segs):
+                out.resolved.add((seg, off))
+                out.slots += 1
+            else:
+                out.unresolvable["slot (not code)"] += 1
+            continue
+
+        # A table: walk consecutive entries from the base until the values
+        # stop looking like code. The run length is inferred, not known, so a
+        # few misses are tolerated before giving up (compilers pad).
+        key = (site.disp, site.entry_size)
+        if key in seen_tables:
+            continue
+        seen_tables.add(key)
+        found, misses, index = 0, 0, 0
+        while index < _MAX_TABLE_ENTRIES and misses < _MISSES_END_TABLE:
+            ptr = _read_ptr(memory, dgroup_lin, base_lin,
+                            site.disp + index * site.entry_size,
+                            site.entry_size, site.from_cs)
+            if ptr is None:
+                break
+            seg, off = ptr
+            seg = site.fn[0] if seg is None else seg
+            if plausible_code(target, seg, off, code_segs):
+                out.resolved.add((seg, off))
+                found += 1
+                misses = 0
+            else:
+                misses += 1
+            index += 1
+        if found:
+            out.tables.append((site.disp, site.entry_size, found))
+        else:
+            out.unresolvable["table (no code entries)"] += 1
+    return out
+
+
+def code_likeness(target, lo: int, hi: int, samples: int = 8) -> float:
+    """How much does an unclaimed region look like code rather than data?
+
+    Sampled, not exhaustive: decode a short window at several points and see
+    whether instructions keep decoding. Data (sprites, strings, tables) breaks
+    down almost immediately; real code runs on. A high score means the region
+    very likely holds functions nothing has discovered — reachable only
+    through the indirect calls that cannot be resolved statically.
+
+    A heuristic, and labelled as one wherever it is shown. It is a ranking for
+    where to look next, not a claim.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    step = max(1, (hi - lo) // samples)
+    hits = tried = 0
+    for pos in range(lo, min(hi, lo + step * samples), step):
+        window = bytes(target.lm[pos:pos + 48])
+        if len(window) < 16:
+            continue
+        tried += 1
+        if len(list(md.disasm(window, 0))) >= 10:
+            hits += 1
+    return hits / tried if tried else 0.0
 
 
 def classify(fn: Function, buckets: dict[int, str]) -> str:
@@ -304,13 +554,60 @@ def build_runs(functions: dict[FnKey, Function],
 
 
 def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
-          curated: dict[int, str] | None = None) -> Atlas:
+          curated: dict[int, str] | None = None,
+          resolve_indirect: bool = True, max_rounds: int = 6) -> Atlas:
     target = cfg.load_target()
     seeds, names = _load_seeds(seeds_path)
-    functions = discover(cfg, target, seeds, names)
-
     buckets = dict(getattr(cfg, "map_buckets", {}) or {})
     labels = dict(getattr(cfg, "map_labels", {}) or {})
+
+    functions = discover(cfg, target, seeds, names)
+
+    # Dispatch tables live in uninitialised memory and are empty in the file,
+    # so run whatever fills them first and read from emulated memory after.
+    memory = Memory(target)
+    init_report: list[str] = []
+    init_specs = list(getattr(cfg, "map_init", []) or [])
+    if init_specs and resolve_indirect:
+        from . import backends
+        from .config import FnCfg
+
+        backend = backends.make(cfg, target)
+        for spec in init_specs:
+            seg_text, _, off_text = spec.partition(":")
+            fn_cfg = FnCfg(name=f"init {spec}",
+                           gseg=int(seg_text, 16), off=int(off_text, 16),
+                           call="near-cdecl", generator=None, in_cols=[],
+                           out=[], max_insns=20_000_000)
+            try:
+                backend.call(fn_cfg)
+                init_report.append(f"{spec}: returned")
+            except RuntimeError:
+                # Expected: an initialiser typically ends by asking the BIOS
+                # about hardware nothing here emulates. It has already
+                # written the tables by then, which is all we need.
+                init_report.append(f"{spec}: faulted (tables already written)")
+        memory = Memory(target, backend)
+
+    # Resolving indirect calls yields new entry points, which are themselves
+    # walked and may contain further indirect calls. Iterate to a fixpoint —
+    # bounded, because each round can only add functions.
+    code_segs = set(buckets) | {seg for seg, _ in functions}
+    resolution = Resolution()
+    rounds = 1
+    if resolve_indirect:
+        for rounds in range(1, max_rounds + 1):
+            found = resolve(target, functions, target.dgroup_lin, code_segs,
+                            memory)
+            resolution.tables = found.tables
+            resolution.slots = found.slots
+            resolution.unresolvable = found.unresolvable
+            fresh = found.resolved - set(functions)
+            resolution.resolved |= found.resolved
+            if not fresh:
+                break
+            functions = discover(cfg, target, set(functions) | fresh, names)
+            code_segs |= {seg for seg, _ in functions}
     for fn in functions.values():
         fn.bucket = classify(fn, buckets)
 
@@ -319,8 +616,15 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
             for i in range(len(claimed) - 1)
             if claimed[i + 1][0] > claimed[i][1]]
 
+    # Score only the largest gaps — the rest are padding-sized and the
+    # sampling would cost more than the answer is worth.
+    gap_scores = {g: code_likeness(target, *g)
+                  for g in sorted(gaps, key=lambda g: g[1] - g[0],
+                                  reverse=True)[:25]}
+
     runs = build_runs(functions, curated or {})
     return Atlas(functions=functions, runs=runs,
                  globals_count=sum(r.slots for r in runs), seeds=len(seeds),
                  claimed=claimed, gaps=gaps, image_size=len(target.lm),
-                 segment_labels=labels)
+                 segment_labels=labels, resolution=resolution, rounds=rounds,
+                 init_report=init_report, gap_scores=gap_scores)

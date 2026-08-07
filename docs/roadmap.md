@@ -263,6 +263,48 @@ Curated names live in the project that owns the knowledge
 (`sr2pc/docs/sr2-data-names.toml`) and are read back in, so the generated map
 can be regenerated freely without losing human work.
 
+## M7 — resolving indirect calls ✅ (2026-08-07)
+
+`map` now resolves calls whose destination is not written in the
+instruction, which is what stood between the atlas and honest coverage.
+
+**The tables are empty in the file.** SR2's data area is only file-backed for
+its first 34,832 bytes; every dispatch table sits above that line, in memory
+the program allocates and fills at startup. Reading the image resolves
+nothing. So `[map].init` names routines to run under emulation first, and
+pointers are then read from *emulated* memory. SR2's `video_driver_select`
+fills all twenty slots of the table 68 call sites go through, then faults
+asking the BIOS about the adapter — expected, and harmless, because the table
+is already written.
+
+| | before | after |
+|---|---|---|
+| Pointer slots resolved | 10 | **261** |
+| Unresolvable call sites | 323 | **72** |
+| Functions | 443 | 455 |
+
+Only +12 functions, because the seeds already covered most driver code — but
+the blind spot shrank from 323 sites to 72, and the tables are now *verified*
+rather than assumed. What remains is genuinely unresolvable statically: 8
+calls through a stack local, 63 slots a different driver would have filled.
+
+### A bug this found in the byte accounting
+
+A far call whose operand bytes are really data yields a nonsense segment.
+Unchecked, that invented a "function" gigabytes past the end of the image and
+reported 4.29 **billion** unclaimed bytes — 1,486,561% of the file. Call
+targets are now bounds-checked and extents clamped. The lesson is B8's: an
+instrument that can report a nonsense denominator will eventually do so.
+
+### The unclaimed half is not all data
+
+With the accounting fixed: **76,984 bytes in 251 regions** sit between known
+functions, and the largest sample as **88–100% instruction-like**. That is
+not padding — it is undiscovered code, reachable only through the indirect
+calls that cannot be resolved. The report now scores every large gap for
+code-likeness, labelled as the heuristic it is, so the list is ranked by
+where it is worth looking.
+
 ## Beyond (unscheduled, in likely order)
 
 * **Watcom register-calling ABI** — the realistic next customer for DOS

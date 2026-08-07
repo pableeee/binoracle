@@ -149,6 +149,18 @@ seeds = "$SR2PC_ROOT/docs/sr2-symbols.md"
 names = "$SR2PC_ROOT/docs/sr2-data-names.toml"
 out = "$SR2PC_ROOT/docs/sr2-data-map.md"
 
+# Routines to run before resolving indirect calls.
+#
+# SR2's dispatch tables sit above DGROUP's file-backed portion (which ends at
+# offset 0x8810), so in the image they are simply empty — the program fills
+# them at startup, choosing a driver for whatever hardware it finds. Reading
+# the file therefore resolves nothing; running the installer first does.
+#
+# `video_driver_select` (FUN_1001_046e) fills the 20-slot table at DS:0xa0ae
+# that 68 call sites go through, then faults asking the BIOS about the
+# adapter. The fault is expected and harmless: the table is already written.
+init = ["1001:046e"]
+
 # What each 64 KB code chunk is for, and therefore how its functions must be
 # validated. From sr2pc/docs/sr2-symbols.md's segment table.
 [map.segment.1001]
