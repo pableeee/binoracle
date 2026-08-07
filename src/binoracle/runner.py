@@ -132,14 +132,23 @@ class Runner:
         return dict(fn(dict(case))) if fn is not None else case
 
     def eval(self, case: dict) -> dict:
-        """Run one case against the oracle; return its `out` variables."""
+        """Run one case against the oracle; return its `out` variables.
+
+        Case keys named in the function's `args` are passed as *call
+        arguments* rather than written to memory — many routines take their
+        input on the stack, not in a global.
+        """
+        arg_names = self.fn.arg_names or []
+        args = tuple(case[name] for name in arg_names)
+
         self.backend.reset()
         if self._apply is not None:
             self._apply(self.mem, case)
         else:
             for name, value in case.items():
-                self.mem.set(name, value)
-        result = self.backend.call(self.fn)
+                if name not in arg_names:
+                    self.mem.set(name, value)
+        result = self.backend.call(self.fn, args)
         self.evaluations += 1
         return {name: (result if name == "ax" else self.state.read(self.backend, name))
                 for name in self.fn.out}

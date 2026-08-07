@@ -39,7 +39,7 @@ gear ratio is shrunk away.
 by nothing, so it is invisible to call-graph discovery and findable only by
 mining unclaimed regions.
 
-`branchy` has four blocks with a known shape, so coverage can be asserted
+`argsum` at 0x74 takes two call arguments; `branchy` has four blocks with a known shape, so coverage can be asserted
 exactly: a generator that only produces `a >= 50` must leave the `.tiny`
 block unreached, and `cov` must name it and its guarding branch.
 """
@@ -72,7 +72,12 @@ def _image() -> bytes:
     # 0x40  orphan: push bp; mov bp,sp; pop bp; ret — a textbook prologue,
     # called by nothing. Only gap mining can find it.
     orphan = bytes.fromhex("558BEC" "5D" "C3")
-    img = bytearray(0x80)
+    # 0x74  argsum: push bp; mov bp,sp; ax=[bp+4]+[bp+6]; [0x14]=ax; pop bp; ret
+    # Takes its inputs as call arguments rather than from globals — the shape
+    # most real routines have.
+    argsum = bytes.fromhex("55" "8BEC" "8B4604" "034606" "A31400" "5D" "C3")
+    img = bytearray(0x90)
+    img[0x74:0x74 + len(argsum)] = argsum
     img[0x40:0x40 + len(orphan)] = orphan
     img[0x10:0x10 + len(add)] = add
     img[0x20:0x20 + len(caller)] = caller
@@ -123,6 +128,14 @@ generator = "gen_div.py"
 in = ["a", "b"]
 out = ["sum"]
 
+[fn.argsum]
+addr = "1000:0074"
+call = "near-cdecl"
+generator = "gen_argsum.py"
+args = ["x", "y"]
+in = ["x", "y"]
+out = ["sum", "ax"]
+
 [fn.branchy]
 addr = "1000:0050"
 call = "near-cdecl"
@@ -130,6 +143,14 @@ generator = "gen_branchy.py"
 in = ["a"]
 out = ["sum"]
 """
+
+GEN_ARGSUM = '''
+"""Generator whose inputs are call arguments, not globals."""
+
+def cases(rng, n):
+    for _ in range(n):
+        yield {"x": rng.randint(0, 100), "y": rng.randint(0, 100)}
+'''
 
 GEN_BRANCHY = '''
 """Generator that never produces `a < 50`, so the third arm of `branchy` is
@@ -181,6 +202,7 @@ def synthetic_project(tmp_path: Path) -> Path:
     (tmp_path / "gen_add.py").write_text(GEN_ADD)
     (tmp_path / "gen_div.py").write_text(GEN_DIV)
     (tmp_path / "gen_branchy.py").write_text(GEN_BRANCHY)
+    (tmp_path / "gen_argsum.py").write_text(GEN_ARGSUM)
     return tmp_path / "oracle.toml"
 
 

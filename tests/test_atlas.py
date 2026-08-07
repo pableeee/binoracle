@@ -62,7 +62,7 @@ def test_records_what_each_function_touches(built):
 
 def test_claimed_bytes_and_gaps(built):
     """Byte accounting is the honest denominator: the file size is a fact."""
-    assert built.image_size == 0x80
+    assert built.image_size == 0x90
     assert built.claimed_bytes > 0
     # `add` ends at 0x1b and `caller` starts at 0x20, so there is a gap.
     assert any(lo <= 0x1b and hi >= 0x20 for lo, hi in built.gaps)

@@ -60,6 +60,9 @@ class Function:
     hi: int = 0
     interrupts: int = 0          # `int` instructions — asks DOS/BIOS for something
     indirect_calls: int = 0
+    callers: set[FnKey] = field(default_factory=set)
+    ported: bool = False        # cited in the port's source
+    oracled: bool = False       # has an [fn.*] entry in oracle.toml
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
     bucket: str = "unclassified"
@@ -76,6 +79,23 @@ class Function:
     def label(self) -> str:
         """What to call it in a report: the human name, else the address."""
         return self.name or self.ghidra
+
+    @property
+    def rung(self) -> int:
+        """How far along this function is, computed rather than asserted.
+
+        0 discovered · 1 named · 2 ported · 3 oracled. A project's real
+        progress is the distribution across these, not anyone's estimate.
+        """
+        if self.oracled:
+            return 3
+        if self.ported:
+            return 2
+        return 1 if self.name else 0
+
+    @property
+    def rung_name(self) -> str:
+        return ("discovered", "named", "ported", "oracled")[self.rung]
 
 
 @dataclass
@@ -172,6 +192,27 @@ class Atlas:
         return len(self.functions) - self.seeds
 
 
+def scrape_addresses(path: Path) -> set[FnKey]:
+    """Every `FUN_<seg>_<off>` mentioned under a file or directory.
+
+    Used for the `ported` set: a project cites the address it implements, so
+    its own source tells us which functions it claims — no separate list to
+    maintain and drift.
+    """
+    path = Path(path)
+    files = ([path] if path.is_file()
+             else [p for p in path.rglob("*") if p.is_file()])
+    found: set[FnKey] = set()
+    for f in files:
+        try:
+            text = f.read_text(errors="replace")
+        except OSError:
+            continue
+        found |= {(int(sg, 16) - 0x1000, int(o, 16))
+                  for sg, o in _FUN.findall(text)}
+    return found
+
+
 def _load_seeds(path: Path) -> tuple[set[FnKey], dict[FnKey, str]]:
     """Scrape function addresses (and names, where present) from a document.
 
@@ -207,6 +248,7 @@ def discover(cfg: Config, target, seeds: set[FnKey],
     image = target.lm
 
     functions: dict[FnKey, Function] = {}
+    callers_of: dict[FnKey, set[FnKey]] = {}
     queued: set[FnKey] = set(seeds)
     work = list(seeds)
 
@@ -261,6 +303,8 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                         if not (0 <= lin < len(image)):
                             target_fn = None
                             fn.indirect_calls += 1
+                    if target_fn is not None:
+                        callers_of.setdefault(target_fn, set()).add(fn.key)
                     if target_fn and target_fn not in queued:
                         queued.add(target_fn)
                         work.append(target_fn)
@@ -281,6 +325,10 @@ def discover(cfg: Config, target, seeds: set[FnKey],
 
         fn.insns = len(visited)
         functions[fn.key] = fn
+
+    for key, callers in callers_of.items():
+        if key in functions:
+            functions[key].callers = callers
     return functions
 
 
@@ -671,8 +719,14 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                 break
             functions = discover(cfg, target, set(functions) | fresh, names)
             code_segs |= {seg for seg, _ in functions}
+    # Rung 2/3: what the port already claims, and what already has an oracle.
+    ported = scrape_addresses(cfg.map_ported) if getattr(cfg, "map_ported", None) else set()
+    oracled = {(f.gseg - cfg.target.layout.ghidra_base, f.off)
+               for f in cfg.fns.values()}
     for fn in functions.values():
         fn.bucket = classify(fn, buckets)
+        fn.ported = fn.key in ported
+        fn.oracled = fn.key in oracled
 
     claimed = _merge([(f.lo, f.hi) for f in functions.values()])
     gaps = [(claimed[i][1], claimed[i + 1][0])
@@ -697,6 +751,8 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                     if claimed[i + 1][0] > claimed[i][1]]
         for fn in functions.values():
             fn.bucket = classify(fn, buckets)
+            fn.ported = fn.key in ported
+            fn.oracled = fn.key in oracled
 
     # Score only the largest gaps — the rest are padding-sized and the
     # sampling would cost more than the answer is worth.

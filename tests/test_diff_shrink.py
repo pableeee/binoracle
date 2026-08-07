@@ -205,3 +205,27 @@ def test_cli_shim_error_exits_2(synthetic_project, shim_cmd, capsys):
                  "--shim", f"{shim_cmd} --misbehave refuse-header"])
     assert code == 2
     assert "shim error" in capsys.readouterr().err
+
+
+# --- call arguments ---------------------------------------------------------
+
+def test_case_keys_named_in_args_are_passed_not_poked(synthetic_project):
+    """`argsum` reads its inputs from the stack. Its case keys must reach the
+    call as arguments — writing them to memory would leave the function
+    reading whatever the image held."""
+    run = make(synthetic_project, fn="argsum")
+    assert run.fn.arg_names == ("x", "y")
+
+    out = run.eval({"x": 7, "y": 5})
+    assert out["ax"] == 12          # the return value
+    assert out["sum"] == 12         # and what it stored
+
+    assert run.eval({"x": 0, "y": 0})["ax"] == 0
+    assert run.eval({"x": 100, "y": 1})["ax"] == 101
+
+
+def test_arguments_are_not_written_to_state(synthetic_project):
+    """The argument names are not declared variables at all; poking them
+    would raise. That they do not is the proof they took the stack path."""
+    run = make(synthetic_project, fn="argsum")
+    run.eval({"x": 3, "y": 4})       # would KeyError if it tried to poke "x"

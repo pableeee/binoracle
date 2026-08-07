@@ -40,6 +40,9 @@ class FnCfg:
     generator: Path | None       # generator module, resolved against the toml
     in_cols: list[str]           # fixture input-column order (generator labels)
     out: list[str]               # state names read back after the call
+    # Case keys handed to the call as arguments rather than written to
+    # memory: many routines take their input on the stack, not in a global.
+    arg_names: tuple[str, ...] = ()
     max_insns: int = 2_000_000
     rust_const: str = "VECTORS"  # emitted const name for --format rust
     rust_elem: str = "i32"       # element type of the emitted arrays
@@ -64,6 +67,7 @@ class Config:
     map_names: Path | None = None
     map_out: Path | None = None
     map_init: list[str] = field(default_factory=list)
+    map_ported: Path | None = None
     map_labels: dict[int, str] = field(default_factory=dict)
     map_buckets: dict[int, str] = field(default_factory=dict)
 
@@ -148,6 +152,7 @@ def load(path: str | Path) -> Config:
             call=f_.get("call", "near-cdecl"),
             generator=_resolve(root, f_["generator"]) if "generator" in f_ else None,
             in_cols=list(f_.get("in", [])),
+            arg_names=tuple(f_.get("args", [])),
             out=list(f_.get("out", [])),
             max_insns=f_.get("max_insns", 2_000_000),
             rust_const=emit.get("rust_const", "VECTORS"),
@@ -169,4 +174,5 @@ def load(path: str | Path) -> Config:
                   map_names=_resolve(root, m["names"]) if "names" in m else None,
                   map_out=_resolve(root, m["out"]) if "out" in m else None,
                   map_init=list(m.get("init", [])),
+                  map_ported=_resolve(root, m["ported"]) if "ported" in m else None,
                   map_labels=labels, map_buckets=buckets)

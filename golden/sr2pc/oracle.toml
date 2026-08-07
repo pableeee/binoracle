@@ -138,6 +138,23 @@ rust_const = "MOVER_VECTORS"
 rust_elem = "i16"
 
 # ---------------------------------------------------------------------------
+# FUN_1001_ce9c — `rpm_to_speed`, the crawl curve. A *far* function taking one
+# stack argument, which is why `call` and `args` both differ from the two
+# above. Exhaustive rather than sampled: the domain is small enough to cover
+# completely, so the fixture is the whole function rather than a sample of it.
+[fn.rpm_to_speed]
+addr = "1001:ce9c"
+call = "far-cdecl"
+generator = "generators/rpm_to_speed.py"
+args = ["mph"]              # passed on the stack, not written to memory
+in = ["mph", "cpu_class"]
+out = ["ax"]                # the reserved name for the return value
+
+[fn.rpm_to_speed.emit]
+rust_const = "CRAWL_CURVE"
+rust_elem = "i16"
+
+# ---------------------------------------------------------------------------
 # `binoracle map` — the whole-binary atlas.
 #
 # Seeds come from sr2pc's own symbol registry: any file mentioning
@@ -148,6 +165,9 @@ rust_elem = "i16"
 seeds = "$SR2PC_ROOT/docs/sr2-symbols.md"
 names = "$SR2PC_ROOT/docs/sr2-data-names.toml"
 out = "$SR2PC_ROOT/docs/sr2-data-map.md"
+# The port cites the address of every routine it implements, so its own
+# source is the list of what is ported — nothing separate to maintain.
+ported = "$SR2PC_ROOT/port/crates"
 
 # Routines to run before resolving indirect calls.
 #

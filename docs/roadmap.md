@@ -335,6 +335,46 @@ The dispositions that matter for planning also grew: the `simulation` bucket
 What is still unresolvable is genuinely so: 8 calls through a stack local,
 63 slots no driver ever fills, 1 table with no code entries.
 
+## M9 — the status ladder, and the march begins ✅ (2026-08-07)
+
+**A computed ladder.** Every function now carries a rung derived from
+evidence, never asserted: *named* from the symbol registry, *ported* from a
+citation in the port's own source (`[map].ported` scrapes it — the port cites
+the address it implements, so nothing separate can drift), *oracled* from an
+`[fn.…]` entry. `map` reports the distribution and, from it, a ranked work
+list: ported-but-unoracled first, most depended-upon first, since those are
+reimplemented already and any divergence is a live bug in shipping code.
+
+Call-graph edges are recorded in both directions now, so "how many things
+depend on this" is a fact rather than a guess.
+
+**The march's first target immediately found a missing feature.** `[fn.*]`
+now takes `args`: case keys handed to the call on the stack rather than
+written to memory. Nearly every function past the first two takes arguments,
+so without it the work list was unusable past its own head.
+
+`rpm_to_speed` (`FUN_1001_ce9c`) is the first function oracled by the march:
+
+* a *far* function taking one stack argument — both firsts for this config
+* **exhaustive, not sampled**: the domain is one byte-ish speed x a
+  two-valued class flag, so all 290 inputs are covered and the fixture *is*
+  the function rather than a sample of it
+* **100% block and instruction coverage** — for an exhaustive sweep that is
+  the proof, not a nice number
+* agrees with sr2pc's hand-written `check_rpm_to_speed.py` on **every one of
+  the 290 inputs**
+
+### What the map says about SR2 now
+
+| Rung | Simulation functions |
+|---|---|
+| 3 - oracled | 3 |
+| 2 - ported, nothing proves it matches | 49 |
+| 1 - named, not ported | 25 |
+| 0 - discovered only | 232 |
+
+That is the honest state of a project that had no denominator a day ago.
+
 ## Beyond (unscheduled, in likely order)
 
 The capability gaps below are enumerated with their closure criteria in
