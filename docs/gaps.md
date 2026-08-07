@@ -389,6 +389,48 @@ fails if a future emulator computes one correctly.
 
 ---
 
+### D2 — `binoracle abi` could not fail on x86-16, and read its callees' frames — ✅ closed (2026-08-07)
+
+Two defects in one command, found while testing whether G-struct was really
+blocking the `build_*` family.
+
+**Blind to x86-16 entirely.** Stack-argument detection matched the prologue
+by rendered text (`op_str == "ebp,esp"`), compared a memory operand's base
+against `"ebp"` when x86-16 renders it `"bp"`, and measured the frame with
+32-bit constants (`disp >= 8`, `disp - 4`, `depth * 4`). None of that fires
+on 16-bit code, so every 16-bit function reported `no-arguments` — and
+`no-arguments` never contradicts a declaration, so `abi` on a segmented
+target *always exited 0*. Verified against four functions in the golden
+config with declared, swept, diffed arguments: `rpm_to_speed` (1),
+`fit_part` (2), `proj_x` (3), `powertrain_step` (0). It reported none for
+all of them.
+
+The text comparison is B10 — "parse structure, never rendering" — violated
+in the module that most needed it, and it is the second time that has cost
+something (D1 was the call graph).
+
+**The trace was not restricted to the function under test.** `[bp+4]` in a
+subroutine is *its* first argument. Measured on SR2's `build_powertrain`:
+857 of 1,786 traced instructions, 48%, belonged to callees — so three
+unrelated `build_*` routines reported identical arguments and identical
+saved registers, because they share helpers. Now counted by call depth and
+analysed only at depth 0. **This affected x86-32 too**, so the Carmageddon
+survey quoted under U3 (129 call targets, 25% with overflow arguments) was
+measured with the defect present and should be re-run before being cited
+again.
+
+Register arguments are now reported only on flat targets. On a segmented
+target every convention this tool implements passes on the stack, so a
+live-in register is a routine reading whatever the caller left — it was
+reporting `eax` as an argument to `build_used_car`. The registers still
+surface under `other_live_in` rather than being discarded.
+
+Coverage: every `abi` test used the 32-bit synthetic image, which is exactly
+why the 16-bit half went unnoticed. x86-16 cases now cover the near frame
+and the callee-pollution case, and `test_golden_sr2pc.py` asserts the far
+frame against real routines with known argument counts — the synthetic
+image has no far routine that takes any.
+
 ## Unverified assumptions
 
 ### U1 — That the emulator's floating-point arithmetic is correct — ✅ measured, and the answer is *partly*

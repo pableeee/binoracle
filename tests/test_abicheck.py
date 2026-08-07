@@ -146,3 +146,61 @@ def test_report_names_unreached_blocks_as_a_caveat(synthetic32_project):
     if f.blocks_total > f.blocks_reached:
         assert "never ran" in f.report()
         assert not f.complete
+
+
+# --- x86-16 -----------------------------------------------------------------
+#
+# Every test above uses the 32-bit image, and that gap is the reason this
+# check reported "no incoming arguments" for *every* 16-bit function that has
+# them — including four in sr2pc's own config with declared, working `args`.
+# A check that cannot fail passes silently, which is the worst shape a check
+# can take.
+#
+# The *far* frame (return address of two words, arguments two bytes further
+# up) is asserted in tests/test_golden_sr2pc.py against real far routines
+# with known argument counts, because the synthetic 16-bit image has no far
+# function that takes any — and re-declaring a near one as far does not
+# produce a far frame, it produces a fault.
+
+def test_16bit_stack_arguments_are_found(synthetic_project):
+    """`argsum` is `push bp; mov bp,sp; ax=[bp+4]+[bp+6]` — two arguments.
+
+    Both halves of the old failure are exercised here: the prologue is
+    recognised from operands rather than the text `"ebp,esp"` (which x86-16
+    never renders), and the frame is measured from this target's word size
+    rather than the 32-bit `[ebp+8]`.
+    """
+    finding = abicheck.determine(config.load(synthetic_project), "argsum")
+    assert finding.stack_args == [0x2, 0x4]
+    assert finding.reg_args == [], "x86-16 has no register convention here"
+    assert finding.verdict == "stack16"
+    assert finding.agrees, "near-cdecl is a stack convention"
+
+
+def test_16bit_globals_only_function_takes_nothing(synthetic_project):
+    """`add` reads two globals and no arguments — the answer must stay no."""
+    finding = abicheck.determine(config.load(synthetic_project), "add")
+    assert finding.stack_args == []
+    assert finding.verdict == "no-arguments"
+
+
+def test_a_callees_frame_is_not_the_callers(synthetic32_project):
+    """The trace records everything that ran. `[ebp+8]` in a subroutine is
+    *its* first argument, not ours — 48% of the instructions traced for
+    SR2's `build_powertrain` belonged to callees, and three unrelated
+    routines reported identical arguments because they share helpers."""
+    # callee: push ebp; mov ebp,esp; mov eax,[ebp+8]; pop ebp; ret
+    callee = _write(synthetic32_project, "callee",
+                    "55" "89E5" "8B4508" "5D" "C3", "cdecl32")
+    # caller: call callee; ret   (e8 rel32, relative to the next instruction)
+    here = None
+    img = (synthetic32_project.parent / "adder32.bin").read_bytes()
+    caller_off = len(img)
+    rel = callee - (caller_off + 5)
+    _write(synthetic32_project, "caller_only",
+           "E8" + rel.to_bytes(4, "little", signed=True).hex() + "C3", "cdecl32")
+
+    assert abicheck.determine(config.load(synthetic32_project), "callee") \
+        .stack_args == [4], "the callee really does take one argument"
+    assert abicheck.determine(config.load(synthetic32_project), "caller_only") \
+        .stack_args == [], "and the caller must not inherit it"

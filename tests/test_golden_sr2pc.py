@@ -111,3 +111,34 @@ def test_mover_seeds_powertrain_elements_without_clobbering(cfg):
     ratios = state.read(backend, "powertrain.ratios")
     assert ratios[1] == 1                                          # DS:0xa21a
     assert ratios[0] == 0x2000 and ratios[2:] == [0x2002, 0x2003, 0x2004]
+
+
+def test_abi_recovers_the_declared_argument_counts():
+    """`binoracle abi` against real 16-bit routines whose arguments are known.
+
+    Every one of these is declared in golden/sr2pc/oracle.toml with working
+    `args`, swept, and diffed against the port — so the argument count is not
+    in doubt, and the check either reproduces it from the machine code or is
+    not a check. Before the x86-16 frame was implemented it reported "no
+    arguments" for all of them, and `no-arguments` never contradicts a
+    declaration, so `binoracle abi` on this target could not fail.
+
+    Three of the four are `far-cdecl`, which is where the two-word return
+    address is exercised: the synthetic image has no far routine that takes
+    arguments.
+    """
+    from binoracle import abicheck, config
+
+    cfg = config.load(GOLDEN)
+    expected = {
+        "rpm_to_speed": 1,        # far, args = ["mph"]
+        "fit_part": 2,            # far, args = ["new_part", "slot_ptr"]
+        "proj_x": 3,              # far, args = ["z", "world", "bend"]
+        "career_eligibility": 0,  # near, no args
+    }
+    for name, count in expected.items():
+        finding = abicheck.determine(cfg, name)
+        assert len(finding.stack_args) == count, (
+            f"{name}: {finding.stack_args} from the binary, "
+            f"{count} declared in oracle.toml")
+        assert finding.agrees, finding.report()

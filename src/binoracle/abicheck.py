@@ -84,7 +84,12 @@ class AbiFinding:
             prefix = set(WATCALL_ORDER[:len(self.reg_args)])
             return "watcall32" if set(self.reg_args) == prefix else "ambiguous"
         if self.stack_args:
-            return "cdecl32"
+            # On a segmented target every convention this tool implements
+            # passes arguments on the stack; the near/far distinction is the
+            # *return address*, which is frame geometry rather than evidence
+            # about the caller. So the stack tells us arguments exist and the
+            # declaration says which frame they sit in.
+            return "stack16" if self.arch == "x86-16" else "cdecl32"
         return "no-arguments"
 
     @property
@@ -97,6 +102,8 @@ class AbiFinding:
         """
         if self.verdict in ("no-arguments", "ambiguous"):
             return True
+        if self.verdict == "stack16":
+            return self.declared in ("near-cdecl", "far-cdecl")
         return self.verdict == self.declared
 
     @property
@@ -182,7 +189,7 @@ def _canon(md, reg: int) -> str | None:
 def determine(cfg: Config, fn_name: str, n: int = 8, seed: int = 1) -> AbiFinding:
     """Sweep with an ordered instruction trace and read the evidence off it."""
     from capstone import CS_ARCH_X86, Cs
-    from capstone.x86 import X86_OP_MEM
+    from capstone.x86 import X86_OP_MEM, X86_OP_REG
 
     from . import cov
     from .runner import Runner
@@ -206,6 +213,14 @@ def determine(cfg: Config, fn_name: str, n: int = 8, seed: int = 1) -> AbiFindin
     md.detail = True
     lm = run.target.lm
 
+    # Frame geometry, from the address model and the declared call — not
+    # from a 32-bit assumption. `[bp+0]` is the saved frame pointer and the
+    # return address follows it; arguments start past both. A near return is
+    # one word, a far return is two (IP and CS).
+    word = 4 if run.target.layout.flat else 2
+    ret_size = word if not fn.call.startswith("far") else 2 * word
+    args_at = word + ret_size          # first argument's [bp+…] displacement
+
     written: set[str] = set()
     read_first: list[str] = []
     pushed: dict[str, int] = {}          # reg -> index in seq of its push
@@ -215,6 +230,16 @@ def determine(cfg: Config, fn_name: str, n: int = 8, seed: int = 1) -> AbiFindin
     frame_ok = False                     # saw `push ebp; mov ebp, esp`
     depth = 0                            # pushes below the return address
 
+    # Only the function under test. The trace records everything that ran,
+    # and a callee's frame looks exactly like this one's: `[bp+4]` in a
+    # subroutine is *its* first argument, not ours. Measured on SR2's
+    # `build_powertrain`, 857 of 1,786 traced instructions — 48% — belonged
+    # to callees, and three unrelated `build_*` routines consequently
+    # reported the same five arguments and the same saved registers, because
+    # they share helpers. Depth is counted rather than range-filtered so a
+    # function whose blocks are interleaved with another's still works.
+    call_depth = 0
+
     seen_addrs: set[int] = set()
     for i, addr in enumerate(seq):
         if addr in seen_addrs and i > len(seq) // max(cases, 1):
@@ -223,42 +248,66 @@ def determine(cfg: Config, fn_name: str, n: int = 8, seed: int = 1) -> AbiFindin
         decoded = next(md.disasm(bytes(lm[addr:addr + 16]), addr, 1), None)
         if decoded is None:
             continue
+
+        is_call = decoded.mnemonic.endswith("call") or decoded.mnemonic == "call"
+        is_ret = decoded.mnemonic in ("ret", "retf", "iret", "iretd")
+        if call_depth:
+            if is_call:
+                call_depth += 1
+            elif is_ret:
+                call_depth -= 1
+            continue
+        if is_call:
+            call_depth = 1
+            continue
+
         regs_read, regs_write = decoded.regs_access()
         reads = {r for r in (_canon(md, x) for x in regs_read) if r}
         writes = {r for r in (_canon(md, x) for x in regs_write) if r}
 
+        # Operands, never the rendered text (B10). `push si` and `push esi`
+        # are the same instruction to a 16- and a 32-bit reader, and matching
+        # `op_str == "ebp,esp"` silently recognised neither on x86-16 — which
+        # is how this whole check came to report "no arguments" for every
+        # 16-bit function that has them.
+        ops = decoded.operands
+        op0 = _canon(md, ops[0].reg) if ops and ops[0].type == X86_OP_REG else None
+        op1 = _canon(md, ops[1].reg) if len(ops) > 1 and ops[1].type == X86_OP_REG else None
+
         if decoded.mnemonic == "push":
             depth += 1
-            src = decoded.op_str.strip()
-            if src in CALLEE_SAVED or src in WATCALL_ORDER:
-                pushed.setdefault(src, i)
-            if src == "ebp":
+            if op0 in CALLEE_SAVED or op0 in WATCALL_ORDER:
+                pushed.setdefault(op0, i)
+            if op0 == "ebp":
                 frame_ok = None           # pending: needs the mov to confirm
             written.add("esp")
             continue
         if decoded.mnemonic == "pop":
             depth -= 1
-            dst = decoded.op_str.strip()
-            if dst in pushed:
-                popped.add(dst)
-            written.add(dst)
+            if op0 in pushed:
+                popped.add(op0)
+            if op0:
+                written.add(op0)
             written.add("esp")
             continue
         if frame_ok is None and decoded.mnemonic == "mov" and \
-                decoded.op_str.replace(" ", "") == "ebp,esp":
+                op0 == "ebp" and op1 == "esp":
             frame_ok = True
 
         # Frame-relative reads above the return address are stack arguments.
         for op in decoded.operands:
             if op.type != X86_OP_MEM or op.mem.index != 0:
                 continue
-            base = md.reg_name(op.mem.base) if op.mem.base else None
+            # Canonical, not raw: the base of `[bp+8]` renders as "bp" and
+            # would never equal "ebp". Same class of mistake as matching the
+            # prologue by its text.
+            base = _canon(md, op.mem.base) if op.mem.base else None
             if base == "ebp" and frame_ok is True:
-                if op.mem.disp >= 8:      # [ebp+0] saved ebp, [ebp+4] retaddr
-                    stack_offsets.add(op.mem.disp - 4)
+                if op.mem.disp >= args_at:
+                    stack_offsets.add(op.mem.disp - word)
             elif base == "esp":
-                slot = op.mem.disp - depth * 4
-                if slot >= 4:
+                slot = op.mem.disp - depth * word
+                if slot >= ret_size:
                     stack_offsets.add(slot)
                 elif op.mem.disp >= 0:
                     unresolved += 1
@@ -286,8 +335,16 @@ def determine(cfg: Config, fn_name: str, n: int = 8, seed: int = 1) -> AbiFindin
     # Reported in Watcom's argument order, not in the order the trace
     # happened to touch them: which register is read first is an artefact of
     # instruction scheduling, not of the convention.
-    reg_args = [r for r in WATCALL_ORDER
-                if r in read_first and r not in preserved]
+    # Register arguments are a 32-bit Watcom notion. On a segmented target
+    # every convention this tool implements passes on the stack, so a live-in
+    # register is a routine reading whatever the caller happened to leave —
+    # evidence about nothing, and reporting it as an argument would send a
+    # reader looking for a caller that sets it. Kept out of `reg_args`; the
+    # registers themselves still surface under `other_live_in`, because
+    # discarding evidence silently is the other failure.
+    reg_args = ([] if not run.target.layout.flat else
+                [r for r in WATCALL_ORDER
+                 if r in read_first and r not in preserved])
 
     hit_blocks = total_blocks = 0
     try:
