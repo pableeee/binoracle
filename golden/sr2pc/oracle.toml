@@ -179,6 +179,30 @@ a7d6 = "ds:0xa7d6:i16"
 b168 = "ds:0xb168:u16"
 "7fce" = "ds:0x7fce:u16"
 
+# --- mode 8's forecourt autopilot (FUN_1001_d2a8) ---
+# The four destination-geometry words the forecourt anchors are built from
+# (`ad6a+0x438`, `b8be+0x5c8`, `b166+0xe88`, `bb8a+0xcf8`). All BSS — above
+# DGROUP's file-backed 0x8810 — so they are zero in the image and a case must
+# install them. Signed: they are lateral world offsets added to constants.
+ad6a = "ds:0xad6a:i16"
+b8be = "ds:0xb8be:i16"
+b166 = "ds:0xb166:i16"
+bb8a = "ds:0xbb8a:i16"
+# The command-line word that switches d2a8 from computed waypoints to five
+# literal ones. `FUN_1001_07b0` clears it, so a played game always takes the
+# computed arm; the sweep sets it in ~1/6 of cases to reach the other one.
+"9730" = "ds:0x9730:i16"
+# DS:0x1f82 is the second half of the same `!= 0` test. Declared so `setup()`
+# can hold it at its played-game zero, but deliberately NOT listed in the
+# function's `in` columns: it gets no fixture column, so nothing later reads
+# the fixture as evidence of a second, independently varying switch.
+"1f82" = "ds:0x1f82:i16"
+# DS:0x871e is NOT declared. d2a8 reads it, but it is the strip's segment
+# selector (0x3726 in the image, the same fixup as DS:0x870e/0x8710), not
+# state a case should vary — `[region.course]` already names that segment and
+# `[struct.mode8].strip` the array inside it. `probe` correctly reports it as
+# touched-but-undeclared; that is the right answer, not a gap.
+
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
 [fn.powertrain_step]
@@ -551,6 +575,32 @@ out = [
     "player_pt.ratios", "player_pt.bands", "player_pt.gear_count",
     "player_pt.redline", "player_pt.auto_flag", "player_pt.launch",
 ]
+
+# ---------------------------------------------------------------------------
+# FUN_1001_d2a8 — mode 8's forecourt autopilot: the lateral step the
+# destination-approach mover (FUN_1001_d4cc, at its call site 1001:d821) asks
+# for when DS:0xadd6 selects mode 8. Far, five stack arguments, and — unusually
+# — no calls of its own, so every byte from d2a8 to the retf at 1001:d4cb is
+# reachable by a sweep. Migrated from tools/oracle/check_forecourt_autopilot.py;
+# all 240 rows byte-identical.
+[fn.forecourt_autopilot]
+addr = "1001:d2a8"
+call = "far-cdecl"
+generator = "generators/forecourt_autopilot.py"
+args = ["car_x", "want", "car_seg", "cam_x", "cam_seg"]
+in = [
+    "car_x", "want", "car_seg", "cam_x", "cam_seg",
+    "ad6a", "b8be", "b166", "bb8a", "9730",
+]
+out = ["ax:i16"]            # the lateral step, and it is signed
+
+[fn.forecourt_autopilot.emit]
+rust_const = "FORECOURT_VECTORS"
+rust_elem = "i16"
+# The consumer (traffic.rs) destructures a bare `i16`, which is what the
+# hand-written harness produced; without this the row ends `[-1434]` and the
+# 240 values match while the file does not.
+rust_scalar_out = true
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the whole-binary atlas.

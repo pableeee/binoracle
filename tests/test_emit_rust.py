@@ -101,3 +101,71 @@ def test_visibility_prefix_is_emitted_on_both_shapes():
                             rust_vis="pub(super)"))
     # Absent by default, so nothing already committed gains a keyword (B1).
     assert "\n    const VECS:" in rust.emit(make_fixture(), fn(rust_const="VECS"))
+
+
+# --- rust_scalar_out -------------------------------------------------------
+#
+# A lone output column emitted bare instead of as `[T; 1]`. The whole feature
+# exists because that one pair of brackets was the only difference between
+# binoracle and check_forecourt_autopilot.py across 240 rows.
+
+
+def one_out_fixture():
+    return Fixture(
+        {"binoracle": FORMAT_VERSION, "fn": "autopilot",
+         "ghidra": "FUN_1001_d2a8", "seed": 1, "n": 2,
+         "in": ["car_x", "want"], "out": ["ax"], "setup": {}},
+        [({"car_x": 2535, "want": 280}, {"ax": -1434}),
+         ({"car_x": 0, "want": 0}, {"ax": 0})],
+    )
+
+
+def test_lone_out_column_is_an_array_by_default():
+    """B1's guard: rpm_to_speed and the projectors depend on this shape."""
+    text = rust.emit(one_out_fixture(), fn(rust_const="V", rust_elem="i16"))
+    assert "const V: &[([i16; 2], [i16; 1])] = &[" in text
+    assert "        ([2535, 280], [-1434])," in text
+
+
+def test_scalar_out_drops_the_degenerate_array():
+    text = rust.emit(one_out_fixture(),
+                     fn(rust_const="V", rust_elem="i16", rust_scalar_out=True))
+    assert "const V: &[([i16; 2], i16)] = &[" in text
+    assert "        ([2535, 280], -1434)," in text
+    assert "[-1434]" not in text
+
+
+def test_scalar_out_still_honours_visibility_and_indent():
+    text = rust.emit(one_out_fixture(),
+                     fn(rust_const="V", rust_elem="i16", rust_scalar_out=True,
+                        rust_vis="pub(super)"),
+                     indent="")
+    assert text.splitlines()[4] == "pub(super) const V: &[([i16; 2], i16)] = &["
+
+
+def test_scalar_out_refuses_more_than_one_output_column():
+    """Silently ignoring it would emit a file that looks right and does not
+    compile — the flag's only purpose is to match a consumer's shape."""
+    try:
+        rust.emit(make_fixture(), fn(rust_const="V", rust_scalar_out=True))
+    except ValueError as e:
+        assert "exactly one output column" in str(e)
+        assert "pt.speed" in str(e)          # names them, so it is actionable
+    else:
+        raise AssertionError("expected a ValueError")
+
+
+def test_scalar_out_refuses_the_array_column_shape():
+    """That shape is one flat tuple with no in/out bracketing, so the flag has
+    nothing to act on. Erroring beats emitting something subtly different."""
+    fx = Fixture(
+        {"binoracle": FORMAT_VERSION, "fn": "strip", "ghidra": "FUN_1dcb_33ac",
+         "seed": 1, "n": 1, "in": ["a"], "out": ["strip"], "setup": {}},
+        [({"a": 1}, {"strip": [1, 2, 3]})],
+    )
+    try:
+        rust.emit(fx, fn(rust_const="V", rust_scalar_out=True))
+    except ValueError as e:
+        assert "array-valued columns" in str(e)
+    else:
+        raise AssertionError("expected a ValueError")

@@ -149,7 +149,25 @@ where the port has one.
 |---|---|---|
 | `rust_const` | `"VECTORS"` | Name of the emitted `const`. |
 | `rust_elem` | `"i32"` | Element type of the emitted arrays (`"i16"`, `"i32"`, …). Must hold every value in the fixture. |
+| `rust_vis` | `""` | Visibility prefix on the `const` (`"pub"`, `"pub(super)"`, `"pub(crate)"`). A fixture usually lands in a module of its own, and adding the keyword by hand would be a hand-edit to a file whose banner says not to. |
+| `rust_scalar_out` | `false` | Emit a lone output column bare — `([i16; 10], i16)` — instead of as the degenerate one-element array `[i16; 1]`. |
 | `banner` | `"the real FUN_<seg>_<off> running under Unicorn."` | The "Ground truth:" comment line. |
+
+**On `rust_scalar_out`.** A hand-written harness naturally emits the scalar,
+because a one-element array is a shape nobody writes on purpose. binoracle
+emitted the array unconditionally, and that single pair of brackets was the
+*entire* difference between it and `check_forecourt_autopilot.py` across all
+240 rows — every value, sign and order already matched.
+
+It is opt-in rather than the default because `rpm_to_speed` and the four
+projectors also declare exactly one `out` and their consumers are written to
+the array shape; flipping the default would move committed fixtures, which B1
+forbids. Set it where the consumer wants a scalar.
+
+Two misconfigurations are refused rather than ignored, because an ignored flag
+emits a file that looks right and does not compile: more than one output
+column, and a fixture with array-valued columns (that shape is one flat tuple
+of typed columns, with no in/out bracketing for the flag to act on).
 
 ## `[tolerance]` — per-variable ULP slack for `diff`
 

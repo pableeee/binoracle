@@ -37,6 +37,11 @@ pytestmark = pytest.mark.skipif(
 FIXTURES = [
     ("powertrain_step", "SPEED_VECTORS", 20260726, 240),
     ("traffic_mover", "MOVER_VECTORS", 20260725, 240),
+    # Migrated from check_forecourt_autopilot.py. The first fixture to use
+    # `rust_scalar_out`: its single output column is a bare `i16`, and that one
+    # pair of brackets was the whole difference between binoracle and the
+    # hand-written harness across all 240 rows.
+    ("forecourt_autopilot", "FORECOURT_VECTORS", 20260726, 240),
 ]
 
 

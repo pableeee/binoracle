@@ -5,6 +5,15 @@ existing `for &(i, want) in VECTORS`-style tests keep working unchanged. The
 provenance banner differs by design — it now names binoracle — which is why
 golden comparisons anchor at the `const` line (see tests/test_golden_sr2pc.py).
 
+**A lone output column can be emitted bare** — `([i16; 10], i16)` rather than
+`([i16; 10], [i16; 1])` — with `rust_scalar_out`. A hand-written harness
+naturally produces the scalar, because a one-element array is a degenerate
+shape nobody writes on purpose; binoracle emitted the array unconditionally,
+and that single pair of brackets was the *entire* difference between it and
+`check_forecourt_autopilot.py` across 240 rows. It is opt-in rather than the
+default because `rpm_to_speed` and the four projectors also declare one `out`
+and their consumers are written to the array shape (B1).
+
 **Array-valued columns take a different shape**, and only they do. A column
 declared `u16[370]` cannot live in the flat `[T; ncols]` array above — its
 element is not a `T`. When any column is an array the row becomes a *tuple
@@ -107,19 +116,36 @@ def emit(fx: Fixture, fn: FnCfg, indent: str = "    ") -> str:
         f"{indent}// in : " + ", ".join(_label(c) for c in in_cols),
         f"{indent}// out: " + ", ".join(_label(c) for c in out_cols),
     ]
+    # Refuse a misconfigured scalar-out rather than quietly emitting the array
+    # shape: the flag exists to make a fixture byte-match a consumer, so an
+    # ignored one produces a file that looks right and does not compile.
+    if fn.rust_scalar_out and len(out_cols) != 1:
+        raise ValueError(
+            f"{fn.name}: rust_scalar_out needs exactly one output column, "
+            f"got {len(out_cols)} ({', '.join(out_cols)})"
+        )
+
     if fx.rows and any(isinstance(v, list)
                        for row in (fx.rows[0],) for v in (*row[0].values(),
                                                           *row[1].values())):
+        if fn.rust_scalar_out:
+            raise ValueError(
+                f"{fn.name}: rust_scalar_out does not apply to a fixture with "
+                "array-valued columns — that shape is one flat tuple of typed "
+                "columns, with no in/out bracketing for the flag to change"
+            )
         return _emit_tuples(fx, fn, indent, lines)
 
+    out_ty = (fn.rust_elem if fn.rust_scalar_out
+              else f"[{fn.rust_elem}; {len(out_cols)}]")
     lines += [
         f"{indent}{_vis(fn)}const {fn.rust_const}: "
-        f"&[([{fn.rust_elem}; {len(in_cols)}], "
-        f"[{fn.rust_elem}; {len(out_cols)}])] = &[",
+        f"&[([{fn.rust_elem}; {len(in_cols)}], {out_ty})] = &[",
     ]
     for i, o in fx.rows:
         a = ", ".join(_lit(i[c], fn.rust_elem) for c in in_cols)
         b = ", ".join(_lit(o[c], fn.rust_elem) for c in out_cols)
-        lines.append(f"{indent}{indent}([{a}], [{b}]),")
+        out_cell = b if fn.rust_scalar_out else f"[{b}]"
+        lines.append(f"{indent}{indent}([{a}], {out_cell}),")
     lines.append(f"{indent}];")
     return "\n".join(lines) + "\n"

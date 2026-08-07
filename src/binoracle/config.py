@@ -77,6 +77,13 @@ class FnCfg:
     #: Fixtures usually land in a module of their own, and a hand-added
     #: keyword would be a hand-edit to a file whose banner says not to.
     rust_vis: str = ""
+    #: Render a lone output column bare — `i16` — instead of as the degenerate
+    #: one-element array `[i16; 1]`. Opt-in, and it has to be: `rpm_to_speed`
+    #: and the four projectors all declare a single `out` and were emitted into
+    #: consumers written to the array shape, so flipping the default would move
+    #: committed fixtures and break B1. Set it where the consumer wants a
+    #: scalar, which is what a hand-written harness naturally produces.
+    rust_scalar_out: bool = False
     banner: str | None = None    # emitted "Ground truth:" line override
 
     @property
@@ -284,6 +291,7 @@ def load(path: str | Path) -> Config:
             rust_const=emit.get("rust_const", "VECTORS"),
             rust_elem=emit.get("rust_elem", "i32"),
             rust_vis=emit.get("rust_vis", ""),
+            rust_scalar_out=bool(emit.get("rust_scalar_out", False)),
             banner=emit.get("banner"),
         )
 
