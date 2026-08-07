@@ -145,6 +145,15 @@ factory_wear = "ds:0x478c:i16[8]"
 ret_lo = "ds:0xfef6:u16"
 ret_hi = "ds:0xfef8:i16"
 
+# Scalar aliases into the two tables above, for `build_powertrain`, which
+# wants one model's values rather than a whole column. Same bytes as
+# `weight_bytes` / `bodymod_rows` — declarations are lenses, so two names may
+# see one address, but they must never be seeded to disagree.
+weight_byte = "ds:0xa810:u8"    # model 0, record byte 4 = weight class
+gate_chop = "ds:0xbaae:u16"     # model 0: is a chop top offered? 0 = no
+gate_rear = "ds:0xbab2:u16"     # model 0: is a rear spoiler offered?
+gate_front = "ds:0xbab4:u16"    # model 0: is a front air dam offered?
+
 # --- road projector camera (FUN_1dcb_062c and friends) ---
 a566 = "ds:0xa566:u16"     # camera height
 "9a56" = "ds:0x9a56:i16"   # horizon offset
@@ -449,6 +458,99 @@ out = [
 rust_const = "BUILD_USED_CAR_VECTORS"
 rust_elem = "i32"
 rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_c294 — `build_powertrain(car, dest)`, near-cdecl, two near
+# pointers. Turns a car's fitted parts into the gear/torque tables the race
+# simulation consumes. Only a part's *tier* reaches it — byte 0 of the 10-byte
+# catalog entry at DS:0x4504 + 10*index — never its condition, except the
+# engine's, which feeds the power scalar through FUN_1001_c02c.
+[struct.carobj]
+base = "ds:0xd000"
+
+[struct.carobj.fields]
+model = "0x02:u16"        # index into the packed 20-byte model records
+trans = "0x06:u16"        # -> part node: transmission
+engine = "0x08:u16"       # -> part node: engine
+intake = "0x0a:u16"       # -> part node: intake / manifold   (read by c02c)
+carb = "0x0c:u16"         # -> part node: carburettor         (read by c02c)
+axle = "0x12:u16"         # -> part node: axle / rear end
+headers = "0x1c:u16"      # -> part node: headers
+muffler = "0x1e:u16"      # -> part node: muffler; 0 = none fitted
+diff = "0x20:u16"         # -> part node: differential
+appearance = "0x23:i8"    # styling roll; c02c uses its absolute value
+bodymods = "0x27:u8"      # body-mod bits: 0x20 chop, 0x80 front, 0x40 rear
+# Eight part nodes at 0xd040, stride 8. Node k is words [4k..4k+3]; these
+# routines read only word 1 (condition) and word 2 (catalog part index).
+nodes = "0x40:u16[32]"
+
+# The *player's* powertrain struct at DS:0xa100 — the destination the hub
+# passes (`FUN_1001_c294(*(DS:0xaa02), 0xa100)`). Same shape as the opponent's
+# at 0xa1e4 ([struct.powertrain]); declared separately because this routine
+# writes fields the per-frame controller never touches.
+[struct.player_pt]
+base = "ds:0xa100"
+
+[struct.player_pt.fields]
+init_flag = "0x1a:u16"        # always set to 1 (1001:c5ce)
+gear_count = "0x1c:u16"       # DS:0x52de[trans tier]
+redline = "0x1e:u16"          # DS:0x52d8[engine tier]
+f20 = "0x20:u16"              # = the auto flag
+auto_shift = "0x22:u16"       # automatic only: top gear's powerband ceiling
+auto_flag = "0x24:u16"        # 1 when the transmission tier is 0
+f26 = "0x26:i16"              # automatic only: -1
+f28 = "0x28:i16"              # automatic only: -1
+ratios = "0x34:u16[5]"        # one gear ratio per gear slot
+launch = "0x3e:i16"           # (0x82 - weight)*5/50 + DS:0x52e6[axle tier]
+bands = "0x44:i16[5][12]"     # 5 gears x 3 rows x (rpm_lo, rpm_hi, accel, accel2)
+
+[fn.build_powertrain]
+addr = "1001:c294"
+call = "near-cdecl"
+generator = "generators/build_powertrain.py"
+args = ["car_ptr", "dest_ptr"]
+in = [
+    "engine", "trans", "axle", "intake", "carb", "headers", "muffler",
+    "diff", "weight", "wear", "appearance", "chop", "front", "rear",
+    "car_ptr", "dest_ptr",
+]
+out = [
+    "player_pt.ratios", "player_pt.bands", "player_pt.gear_count",
+    "player_pt.redline", "player_pt.auto_flag", "player_pt.launch",
+    "player_pt.f20", "player_pt.auto_shift", "player_pt.f26",
+    "player_pt.f28", "player_pt.init_flag",
+]
+
+[fn.build_powertrain.emit]
+rust_const = "BUILD_POWERTRAIN_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
+
+# The same routine, same generator, with `out` cut down to the fields
+# `sr2_core::gearbox::PowertrainTables` actually models — so `diff` can run
+# the real Rust against the real machine code.
+#
+# Two entries rather than one because the two questions are different. The
+# entry above records what the binary *does*: all eleven fields, including
+# the five the port has no home for (`+0x1a`, `+0x20`, `+0x22`, `+0x26`,
+# `+0x28`). Cutting those from the record to make a diff possible would hide
+# the gap that matters — `+0x22` is `auto_shift`, which `powertrain_step`
+# consumes, and 330 of the 1,650 swept cases write it. A shim answering them
+# would be inventing values the port does not have.
+[fn.build_powertrain_modelled]
+addr = "1001:c294"
+call = "near-cdecl"
+generator = "generators/build_powertrain.py"
+args = ["car_ptr", "dest_ptr"]
+in = [
+    "engine", "trans", "axle", "intake", "carb", "headers", "muffler",
+    "diff", "weight", "wear", "appearance", "chop", "front", "rear",
+    "car_ptr", "dest_ptr",
+]
+out = [
+    "player_pt.ratios", "player_pt.bands", "player_pt.gear_count",
+    "player_pt.redline", "player_pt.auto_flag", "player_pt.launch",
+]
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the whole-binary atlas.
