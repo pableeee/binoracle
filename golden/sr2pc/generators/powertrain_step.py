@@ -132,6 +132,35 @@ def gen_state(rng):
     }
 
 
+def normalize(case):
+    """Re-derive the engine fields `gen_state` derives, so a shrunk case is
+    still a state the game could be in.
+
+    Without this, shrink is free to mutate one field and leave the rest
+    inconsistent — and `ratio = 0` in particular is not merely implausible:
+    the DOS powertrain divides by it, so the oracle faults on a state the
+    program can never reach. Shrink tolerates that fault, but a case that
+    keeps the invariants is a far better answer.
+    """
+    t = TABLES[case["table"] % len(TABLES)]
+    gear = max(0, min(case["gear"], t["gear_count"]))
+    row = t["bands"][gear]
+    rpm = t["ratios"][gear] * case["speed"]
+    band = 2 if row[5] <= rpm else (0 if row[4] > rpm else 1)
+
+    case["gear"] = gear
+    case["ratio"] = t["ratios"][gear]
+    case["rpm"] = rpm
+    case["band"] = band
+    case["band_hi"] = row[band * 4 + 1]
+    case["accel"] = row[band * 4 + 2]
+    case["shift_rpm"] = (
+        (case["9700"] - 10) * 200 + t["redline"] if gear < t["gear_count"]
+        else (0x1518 if case["b7b4"] >= 4 else 0x14B4)
+    )
+    return case
+
+
 ENGINE_FIELDS = ("speed", "rpm", "band_hi", "accel", "gear", "ratio", "band")
 
 WORLD_WORDS = ("a9c6", "a55e", "a100", "add6", "a2aa", "b7b4", "9700",

@@ -139,6 +139,28 @@ def test_shrink_respects_generator_invariants(normalized_project, shim_cmd):
     assert result.case == {"a": 100, "b": 25}
 
 
+def test_shrink_survives_candidates_the_oracle_cannot_run(synthetic_project,
+                                                          shim_cmd):
+    """Shrinking `b` to zero makes the *oracle* divide by zero and fault.
+
+    That is a property of the candidate, not a finding: it must neither abort
+    the search nor be reported as a smaller failing case. (Found for real
+    against sr2pc's port, whose powertrain divides by the gear ratio.)
+    """
+    run = make(synthetic_project, fn="div")
+    with pytest.raises(RuntimeError, match="emulation fault"):
+        run.eval({"a": 5, "b": 0})              # the fault is real
+
+    with Shim(f"{shim_cmd} --bug-above 100") as shim:
+        report = diff.run(run, shim, n=200, seed=1, stop_after=1)
+        result = shrink_mod.shrink(run, shim, report.divergences[0].case,
+                                   opened=True)
+        assert diff.diverges(run, shim, result.case)
+
+    assert result.case["b"] != 0, "shrink kept a state the oracle can execute"
+    assert result.case == {"a": 100, "b": 1}
+
+
 def test_shrink_result_is_still_divergent(synthetic_project, shim_cmd):
     run = make(synthetic_project)
     with Shim(f"{shim_cmd} --bug-above 100") as shim:

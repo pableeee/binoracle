@@ -67,7 +67,7 @@ deletable — the honest negative-LOC proof. Actual deletion happens in sr2pc
 on its own schedule; until then those scripts remain the reference for any
 parity dispute.
 
-## M3 — Live diff + shrink ✅ tool side (2026-08-07)
+## M3 — Live diff + shrink ✅ (2026-08-07)
 
 The first capability the predecessor never had.
 
@@ -92,14 +92,44 @@ against a real subprocess shim whose defect is `sum += 1 when a >= 100`;
 (`tests/test_diff_shrink.py`). Because it needs no game data, this runs
 everywhere, unlike the golden fixtures.
 
-**Outstanding — the port-side half.** Validating against sr2pc's *real* port
-needs an `oracle-shim` binary in sr2pc, which is an sr2pc-side change:
-`Mover` (and `Mover::powertrain_step`) are `pub(crate)` inside `sr2-sdl`, so
-a shim there means either widening that visibility or hosting the shim
-inside the crate. `Engine` in `sr2-core` is already fully public. Not done
-here because it is a change to a different repository with its own
-correctness constraints; the protocol it must implement is specified in
-[shim-protocol.md](shim-protocol.md).
+**Exit criterion — met against the real port.** sr2pc now ships an
+`oracle-shim` (`sr2-race oracle-shim`, `port/crates/sr2-sdl/src/oracle_shim.rs`),
+serving both `powertrain_step` and `traffic_mover`. It needed no visibility
+changes — the shim is a sibling module inside the same bin crate, dispatched
+before any asset loading, so it never touches SDL. It reads the course and
+powertrain tables **from binoracle's header**, so that data has one copy
+rather than the same LCG maintained in two languages.
+
+With it:
+
+* **New result:** the real port matches the real DOS machine code on **5000
+  fresh cases per function** (seed 424242) — inputs appearing in no committed
+  fixture. Previously the port was pinned only at the 240 vectors each
+  fixture holds.
+* **Fault injection:** flipping `Engine::integrate`'s gear-shift test from
+  `shift_rpm <= rpm` to `<` was caught on case #0, and shrunk from a 26-field
+  random state to a minimal one in 143 evaluations. The minimal case
+  *explains* the bug: `speed 7, ratio 35 → rpm 245`, `accel 568`, `ticks 4`
+  drives rpm 245→813→1381→1949→2517, clamped to `shift_rpm 2500` — landing
+  exactly on the boundary the two operators disagree about. The injection was
+  reverted; `race.rs` is byte-identical to its committed state.
+
+### Two bugs the real port found in binoracle
+
+Neither was reachable from the synthetic tests, which is the argument for
+doing this against a real consumer:
+
+* **Shrink could not survive a faulting oracle.** Shrinking `ratio` to 0 made
+  the *DOS code* divide by zero; the emulator exception propagated and
+  aborted the run. A candidate the oracle cannot execute is a property of the
+  candidate, not a finding — `shrink` now treats it as "not a smaller failing
+  case" and continues, while a fault on the *original* case still raises.
+  Regression test: `test_shrink_survives_candidates_the_oracle_cannot_run`,
+  using a synthetic `div` function so it needs no game data.
+* **The powertrain generator had no `normalize`.** Its cases carry derived
+  invariants (`rpm = ratio * speed`, band from rpm, shift point from skill
+  and gear) that shrink was free to violate. It has one now, so minimal cases
+  are states the game could actually be in.
 
 ## M4 — Sweep coverage (next)
 

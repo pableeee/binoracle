@@ -21,7 +21,7 @@ def setup(mem):                    # optional
 def apply(mem, case):              # optional
     """Map one logical case onto declared state. Default: 1:1 pokes."""
 
-def normalize(case):               # optional, used by shrink (M3)
+def normalize(case):               # optional, used by shrink
     """Re-derive dependent fields after a mutation."""
 ```
 
@@ -125,6 +125,32 @@ Reproducibility is the product. The rules:
   constants must not shift when `n` changes.
 * `--seed X -n N` twice ⇒ byte-identical fixtures. If you break this
   property, you've broken the tool's reason to exist.
+
+### `normalize(case)` — keeping shrunk cases legal
+
+`shrink` mutates one field at a time, which breaks any invariant `cases()`
+maintained. Export `normalize` and every candidate is repaired first:
+
+```python
+def normalize(case):
+    t = TABLES[case["table"] % len(TABLES)]
+    gear = max(0, min(case["gear"], t["gear_count"]))
+    case["gear"] = gear
+    case["ratio"] = t["ratios"][gear]
+    case["rpm"] = case["ratio"] * case["speed"]
+    ...
+    return case
+```
+
+This matters more than it looks. Without it, shrink happily proposed
+`ratio = 0` for SR2's powertrain — and the DOS code *divides* by the ratio,
+so the emulated CPU faulted. Shrink tolerates a faulting candidate (it is a
+property of the candidate, not a finding), but a minimal case that satisfies
+your invariants is a far better answer than one that merely happens to
+diverge.
+
+Rule of thumb: if `cases()` computes a field from another field, `normalize`
+should compute it the same way.
 
 ## Checklist for a new function
 

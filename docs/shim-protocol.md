@@ -5,7 +5,9 @@
 > way around, and protocol changes edit this file first.
 >
 > A worked mock implementation, defects and all, lives in
-> `tests/shims/adder_shim.py`.
+> `tests/shims/adder_shim.py`. A **real** one — ~500 lines of Rust serving
+> two functions of a DOS-era port, hand-rolled JSON and all — is
+> `sr2pc/port/crates/sr2-sdl/src/oracle_shim.rs`.
 
 ## What a shim is
 
@@ -73,6 +75,25 @@ A shim that cannot evaluate a case answers
 divergence.
 
 EOF on stdin means the run is over; exit 0.
+
+### Writing one: what the real shim does
+
+`sr2pc`'s shim (`sr2-race oracle-shim`) is worth copying the shape of:
+
+* **It lives inside the crate under test**, dispatched from `main` before any
+  asset loading, so it reaches crate-private types without widening their
+  visibility and never initialises the graphics stack.
+* **It builds its world from `setup`, not from a local copy.** The course
+  segments and the synthetic powertrain tables arrive in the header, so that
+  data exists once — in the generator — rather than as the same recurrence
+  maintained in two languages.
+* **It answers with the header's own `out` names**, zipping them against the
+  values it computed, so renaming a variable in oracle.toml doesn't need a
+  matching edit in the shim.
+* **It declines rather than guessing.** A case that drives the port down a
+  path with no comparable output (SR2's route-end teardown) answers `skip`,
+  as does a case it cannot even construct — a malformed case is not a reason
+  to abandon a 5000-case sweep.
 
 ## Semantics
 

@@ -5,12 +5,22 @@ in a tmp dir: a hand-assembled 16-bit "binary", an oracle.toml describing it,
 and a generator. It lets diff/shrink be tested end-to-end — real emulation,
 real subprocess shim — with no game data and nothing to skip.
 
-The binary is one function at offset 0x10, reading and writing DGROUP:
+The binary holds two functions, both reading and writing DGROUP:
 
-    mov ax, [0x0010]      ; a          A1 10 00
-    add ax, [0x0012]      ; + b        03 06 12 00
-    mov [0x0014], ax      ; -> sum     A3 14 00
-    ret                               C3
+    0x10  add:  mov ax, [0x0010]     ; a          A1 10 00
+                add ax, [0x0012]     ; + b        03 06 12 00
+                mov [0x0014], ax     ; -> sum     A3 14 00
+                ret                              C3
+
+    0x30  div:  mov ax, [0x0010]     ; a          A1 10 00
+                xor dx, dx                        31 D2
+                div word [0x0012]    ; / b        F7 36 12 00
+                mov [0x0014], ax     ; -> sum     A3 14 00
+                ret                              C3
+
+`div` exists so tests can reach a state the *oracle itself* refuses: shrinking
+b to zero faults the emulated CPU, exactly as SR2's powertrain does when its
+gear ratio is shrunk away.
 """
 
 import shutil
@@ -19,7 +29,16 @@ from pathlib import Path
 
 import pytest
 
-ADDER = bytes(0x10) + bytes.fromhex("A11000" "03061200" "A31400" "C3")
+def _image() -> bytes:
+    add = bytes.fromhex("A11000" "03061200" "A31400" "C3")
+    div = bytes.fromhex("A11000" "31D2" "F7361200" "A31400" "C3")
+    img = bytearray(0x40)
+    img[0x10:0x10 + len(add)] = add
+    img[0x30:0x30 + len(div)] = div
+    return bytes(img)
+
+
+ADDER = _image()
 
 ORACLE_TOML = """
 [target]
@@ -46,7 +65,24 @@ out = ["sum"]
 [fn.add.emit]
 rust_const = "ADD_VECTORS"
 rust_elem = "i16"
+
+[fn.div]
+addr = "1000:0030"
+call = "near-cdecl"
+generator = "gen_div.py"
+in = ["a", "b"]
+out = ["sum"]
 """
+
+GEN_DIV = '''
+"""Generator for the synthetic divider. `b` is never 0 — the oracle would
+fault, which is the point: shrink must not be able to reach that state and
+call it a finding."""
+
+def cases(rng, n):
+    for _ in range(n):
+        yield {"a": rng.randint(0, 200), "b": rng.randint(1, 5)}
+'''
 
 GEN_ADD = '''
 """Generator for the synthetic adder."""
@@ -77,6 +113,7 @@ def synthetic_project(tmp_path: Path) -> Path:
     (tmp_path / "adder.bin").write_bytes(ADDER)
     (tmp_path / "oracle.toml").write_text(ORACLE_TOML)
     (tmp_path / "gen_add.py").write_text(GEN_ADD)
+    (tmp_path / "gen_div.py").write_text(GEN_DIV)
     return tmp_path / "oracle.toml"
 
 

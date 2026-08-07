@@ -28,13 +28,18 @@ input domain of a function in milliseconds, deterministically, headless.
 
 ## Status
 
-Early but real. The core loop (load → sweep → fixture → emit) is implemented
-and proven against a production user: binoracle reproduces, **byte-identically**,
-*both* fixtures that [sr2pc](../sr2pc)'s hand-written oracle harnesses generate
-from *Street Rod 2*'s original DOS executable — the powertrain controller
-(`FUN_1001_cb98`) and the traffic mover (`FUN_1001_d4cc`), 240 vectors each
-through the real machine code under Unicorn. That parity is a permanent CI
-test (`tests/test_golden_sr2pc.py`).
+Early but real, and in production use on [sr2pc](../sr2pc) (a *Street Rod 2*
+reverse-engineering / native port):
+
+* binoracle reproduces, **byte-identically**, both fixtures that sr2pc's
+  hand-written oracle harnesses generate from the original DOS executable —
+  the powertrain controller (`FUN_1001_cb98`) and the traffic mover
+  (`FUN_1001_d4cc`). That parity is a permanent CI test
+  (`tests/test_golden_sr2pc.py`).
+* Via a shim, sr2pc's Rust port has been diffed live against the real machine
+  code over **5000 fresh cases per function** — far beyond the 240 vectors
+  its committed fixtures hold — and a deliberately injected off-by-one was
+  caught and shrunk to a case that explains itself.
 
 | Area | State |
 |---|---|

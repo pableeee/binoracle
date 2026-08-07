@@ -18,6 +18,13 @@ Two honest caveats, by design:
   back inside their domain first (see `Runner.normalize`); without it, shrink
   is free to leave the domain, and the result should be read with that in
   mind.
+
+A candidate can also be so far outside the domain that the *oracle* refuses
+it — SR2's powertrain divides by the gear ratio, so a candidate with
+`ratio = 0` faults the emulated CPU rather than returning an answer. Shrink
+treats an oracle fault as "this candidate is not a smaller failing case" and
+moves on; only the original case is required to evaluate cleanly. A generator
+with `normalize` mostly avoids the situation in the first place.
 """
 
 from __future__ import annotations
@@ -60,6 +67,22 @@ def _candidate(case: dict, field: str, value: Any, runner: Runner) -> dict:
     return runner.normalize(cand)
 
 
+def _diverges(runner: Runner, shim: Shim, case: dict) -> bool:
+    """`diff.diverges`, but a candidate the oracle cannot even execute is
+    simply not a smaller failing case.
+
+    Shrinking explores states the generator never produces, and those can be
+    outside what the original code tolerates — dividing by a ratio shrunk to
+    zero, say. That is a property of the candidate, not a finding, so it must
+    not abort the search. Faults on the *original* case are still raised, by
+    `shrink()` evaluating it outside this helper.
+    """
+    try:
+        return diverges(runner, shim, case)
+    except RuntimeError:
+        return False
+
+
 def shrink(runner: Runner, shim: Shim, case: dict[str, Any],
            max_rounds: int = 8, opened: bool = False) -> ShrinkResult:
     """Minimize `case`, which must already diverge.
@@ -88,7 +111,7 @@ def shrink(runner: Runner, shim: Shim, case: dict[str, Any],
                 continue
 
             zeroed = _candidate(current, field, 0, runner)
-            if diverges(runner, shim, zeroed):
+            if _diverges(runner, shim, zeroed):
                 current, moved = zeroed, True
                 continue
 
@@ -97,7 +120,7 @@ def shrink(runner: Runner, shim: Shim, case: dict[str, Any],
             lo, hi = 0, value
             while abs(hi - lo) > 1:
                 mid = lo + (hi - lo) // 2
-                if diverges(runner, shim, _candidate(current, field, mid, runner)):
+                if _diverges(runner, shim, _candidate(current, field, mid, runner)):
                     hi = mid
                 else:
                     lo = mid
