@@ -1718,3 +1718,43 @@ out = ["pal_shadow[6]", "pal_shadow[7]", "pal_menu[6]", "pal_menu[7]"]
 rust_const = "PLAYER_CAR_PALETTE_VECTORS"
 rust_elem = "i32"
 rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1001_cb00 — `set_target_speed(target, struct)`: the rival's brake.
+# Deceleration in SR2 is a snap, not a ramp, so every arm of `powertrain_step`
+# and of the cruise mover that wants the other car slower lands here — six
+# call sites, all of them `push cs ; call 0xcb00` (a far frame built by hand:
+# 1001:cc1b, 1001:cc7f), and all of them pushing `0xa1e4`, the *opponent's*
+# powertrain struct. `target` is at [bp+6], the near struct pointer at [bp+8].
+#
+# No new declarations: [struct.powertrain] (ds:0xa1e4) already names every
+# field this routine touches, and `9704` is already in [words]. `9704` is not
+# an input — both arms write it before the `cmp` at 1001:cb6e reads it back.
+#
+# `powertrain.band_hi` (+0x12) appears in BOTH `in` and `out` on purpose. The
+# routine never writes it (1001:cb68..cb8f touches +0x42, +0x14, +0x0e, +0x40
+# and +0x00 and nothing else), and leaving the band ceiling stale is what
+# makes a snapped-down car step its band again on the next tick. The generator
+# seeds it with 0x5AA5, so the fixture records the sentinel in and the same
+# sentinel out — a port that writes the ceiling fails here rather than in some
+# later integration. sr2pc's `race.rs::set_speed` made exactly that mistake.
+#
+# The band index is recorded twice (`powertrain.band` and `9704`) because the
+# binary stores it twice; a port updating only one stays green on this call
+# and diverges on the next `powertrain_step`.
+[fn.set_target_speed]
+addr = "1001:cb00"
+call = "far-cdecl"
+generator = "generators/set_target_speed.py"
+args = ["target", "struct_ptr"]
+in = ["table", "target", "struct_ptr", "band_hi"]
+out = [
+    "powertrain.gear", "powertrain.ratio", "powertrain.rpm",
+    "powertrain.band", "9704", "powertrain.accel", "powertrain.speed",
+    "powertrain.band_hi",
+]
+
+[fn.set_target_speed.emit]
+rust_const = "SET_TARGET_SPEED_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
