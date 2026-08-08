@@ -63,6 +63,28 @@ bands = "0x44:u16[5][12]"   # 5 gears x 3 rows x (lo, hi, accel, pad)
 # Words the traffic mover reads BACK are declared i16 — its outputs are
 # genuinely signed (lateral offsets, segment deltas).
 [words]
+# Declared 2026-08-08 for screen_roll. The roll pair and its pivot: the four
+# DGROUP words FUN_1dcb_0379 reads. `docs/sr2-data-map.md` carries them as
+# provisional (`p_screen_roll_shared9_rw1` = a540, `_shared10_rw1` = a7a8,
+# `_shared9_rw2` = a7cc, `_shared9_rw3` = ba90); the meaning here is not a
+# guess — `alloc_rotated_bitmap` writes `sin_deg_q8(a)` to a540 and
+# `sin_deg_q8(a+90)` to ba90 at 1dcb:bb52/bb5f and zeroes the pivot pair at
+# 1dcb:bb64. Signed: they are a Q8 sine and a screen coordinate.
+roll_sin = "ds:0xa540:i16"     # sin(a) * 256
+roll_cos = "ds:0xba90:i16"     # sin(a+90) * 256, i.e. cos(a) * 256
+pivot_x = "ds:0xa7a8:i16"      # roll pivot X (the vanishing point, mostly)
+pivot_y = "ds:0xa7cc:i16"      # roll pivot Y
+sin_table = "ds:0x1504:u8[91]" # sin_deg_q8's quarter wave, 0..90 degrees
+
+# The two words the near pointer arguments point at. Scratch on the same
+# reasoning as [struct.fit] and [struct.rect]: 0xc160 is above the rect/desc
+# block that ends at 0xc151 and above the highest global the atlas has
+# observed (ds:bc4c), and far below the frame this call builds, so nothing
+# aliases them. The real destinations are caller stack locals with no fixed
+# address to model.
+roll_x = "ds:0xc160:i16"       # *out_x
+roll_y = "ds:0xc162:i16"       # *out_y
+
 # Declared 2026-08-08 for set_player_car_palette. Named by DGROUP offset, per
 # B9: their meaning is observed, not established.
 ad2f = "ds:0xad2f:u8"             # nonzero => also reprogram the hardware regs
@@ -1758,3 +1780,17 @@ out = [
 rust_const = "SET_TARGET_SPEED_VECTORS"
 rust_elem = "i32"
 rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+[fn.screen_roll]
+addr = "1dcb:0379"
+call = "near-cdecl"
+generator = "generators/screen_roll.py"
+args = ["x", "y", "out_x_ptr", "out_y_ptr"]
+in = ["roll_sin", "roll_cos", "pivot_x", "pivot_y", "x", "y"]
+out = ["roll_x", "roll_y"]
+
+[fn.screen_roll.emit]
+rust_const = "SCREEN_ROLL_VECTORS"
+rust_elem = "i16"          # every column is a Q8 sine or a screen coordinate
+rust_vis = "pub(super)"    # lands beside the other mode-8 tables
