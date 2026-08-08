@@ -255,11 +255,20 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
     # entirely of code bytes. Distance is the check that actually separates
     # them, because it tests the one thing an arm must be — a block of *this*
     # function — rather than a property every byte pair happens to have.
-    far = [t for t in targets if abs(t - disp) > _TABLE_REACH]
-    if far:
-        return [], (f"{len(far)} of {count} entries land more than "
-                    f"{_TABLE_REACH:#x} from the table ({far[0]:#06x}); these "
-                    f"are code bytes read as offsets, not arms")
+    near = [abs(t - disp) <= _TABLE_REACH for t in targets]
+    if not all(near):
+        # Where the near run stops is the actionable number, not how many are
+        # far: a table whose first k entries are plausible arms and whose
+        # rest are not is a k-entry table read with too large a count, which
+        # is a different bug from a "table" that is not one. Reporting the
+        # index lets a reader tell those apart without re-deriving it.
+        first_far = near.index(False)
+        run = (f"no entry lands near the table" if first_far == 0 else
+               f"entries 0..{first_far - 1} land near the table and "
+               f"{first_far}..{count - 1} do not")
+        return [], (f"{run} (first far entry {targets[first_far]:#06x}); "
+                    f"refusing the table rather than the part of it that "
+                    f"looks right")
 
     md = _decoder(target)
     for t in targets:

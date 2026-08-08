@@ -512,18 +512,52 @@ identically, which is the whole reason this gap survived as long as it did.
 Fifteen sites in SR2, and the reason column separates "this resolver does not
 handle `jmp dx`" from "this resolver refused something that is not a table".
 
-**And the listing immediately shows the next bug.** Several declines read
-*"8 of 17 entries land more than 0x1000 from the table"* — 8 far, 9 near. A
-table of pure noise scatters entirely; one where two thirds of the entries
-cluster next to the jump and the rest do not is a **real table with a wrong
-bound**. `1001:50e7` is 8 far of 23, `1001:bd4c` 8 of 17, `3c57:2bde` 4 of 13.
+**And the listing shows something next door to the next bug.** Several
+declines read *"8 of 17 entries land more than 0x1000 from the table"* — 8
+far, 9 near. A table of pure noise scatters entirely; one where two thirds of
+the entries cluster next to the jump and the rest do not is a real table read
+with too large a count.
 
-So `_TABLE_LOOKBACK`'s "nearest `cmp reg, imm` within 8 instructions" is
-picking up a compare that guards something else, and the fix is to require
-the compare be followed by the conditional that actually jumps around the
-table (`jbe`/`ja`) rather than taking the nearest one by address. Refusing
-these whole is right until then — a half-read table is worse than none —
-but they are recoverable, and the count says roughly how much: seven sites.
+*I then wrote that `_TABLE_LOOKBACK` must be picking up a compare that guards
+something else, and that the fix was to require the compare be followed by
+the conditional that jumps around the table. **That was wrong**, and the
+listing disproves it in one look:*
+
+    1001:50df  cmp ax, 0x16      1001:bd44  cmp ax, 0x10
+    1001:50e2  ja 0x511a         1001:bd47  ja 0xbd74
+    1001:50e4  shl ax, 1         1001:bd49  shl ax, 1
+    1001:50e6  xchg bx, ax       1001:bd4b  xchg bx, ax
+    1001:50e7  jmp cs:[bx+0x50fc]  1001:bd4c  jmp cs:[bx-0x429e]
+
+The compare the lookback finds *is* the guarding compare, immediately above
+its own `ja`, with nothing between them and the jump. The heuristic is doing
+exactly what it was written to do.
+
+**What the numbers actually say.** The decline message now reports where the
+plausible run *stops* rather than how many entries are far, and that number
+lines up with something else:
+
+| site | table | entries near | `ja` default | `(default - table) / 2` |
+|---|---|---|---|---|
+| `1001:50e7` | `0x50fc` | 15 | `0x511a` | **15** |
+| `1001:bd4c` | `0xbd62` | 9 | `0xbd74` | **9** |
+
+Two for two: **the table ends exactly where the `ja` sends the out-of-range
+case**, and the `cmp` bound says the table is longer than that — 23 entries
+against 15, 17 against 9. Both readings cannot hold, and nothing here settles
+which is wrong: either the bound is not the table's (some other normalisation
+sits between them) or the compiler emitted a table shorter than its own guard
+allows, which would be a latent overrun in the 1991 binary reached only by an
+index the callers never pass.
+
+Refusing them whole stays right either way — a half-read table is worse than
+none. What changed is that the report now carries the evidence rather than a
+count, and this entry no longer carries a confident wrong answer.
+
+*Kept rather than deleted because the wrong version had been published for two
+commits and read as settled. The failure was inferring a mechanism from a
+symptom without opening the listing — this project's most reliable source of
+wrong answers, and the sixteenth instance.*
 
 ### The first attempt, and why it looked like progress
 

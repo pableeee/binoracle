@@ -183,7 +183,10 @@ def test_arms_far_from_the_table_are_refused():
     image = _switch_image(0x0100, [0x0120, 0x0130, 0xE58B], 0x0100)
     got, why = _resolve(image, 0x0100)
     assert got == []
-    assert "code bytes read as offsets" in why
+    # The message names where the plausible run stops, because that number is
+    # what tells a k-entry table read with too large a count apart from bytes
+    # that were never a table.
+    assert "entries 0..1 land near the table and 2..2 do not" in why
     assert "0xe58b" in why
 
 
