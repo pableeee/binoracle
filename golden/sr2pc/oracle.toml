@@ -558,6 +558,111 @@ str_buf = "ds:0xc602:u8[40]"
 c600 = "ds:0xc600:u16"   # below str_buf
 c62a = "ds:0xc62a:u16"   # above str_buf (0xc602 + 40)
 
+
+#          Do not copy a [words] header with them.
+# ---------------------------------------------------------------------------
+
+# --- set_mouse_cursor_state (FUN_2a21_2d90) --------------------------------
+# The 4-byte-per-entry table the shape branch indexes with `bx = id*4`
+# (2a21:2dda..2deb). Three entries in the image — (1,1) (2,2) (1,1); the
+# words from 0x2018 on are a different array. Declared [4][2] so a sweep can
+# also pin id 3, which no caller passes.
+cursor_shapes = "ds:0x200c:i16[4][2]"
+# The two words the shape branch copies the selected entry into
+# (`p_set_mouse_cursor_state_w1_x2`, write-only, 1 writer). sr2pc's
+# docs/sr2-symbols.md calls this the hot spot; the observation here is only
+# that it is table[id] verbatim.
+cursor_hot_x = "ds:0x3b4a:i16"
+cursor_hot_y = "ds:0x3b4c:i16"
+# The shape id itself, stored before the table read (2a21:2dd6).
+"a2d6" = "ds:0xa2d6:i16"
+# cursor_phase_x_offset's multiplier (FUN_2a21_28dc: returns a2d4 * id) and
+# the word its result is stored in (2a21:2df6).
+"a2d4" = "ds:0xa2d4:i16"
+"a2d2" = "ds:0xa2d2:i16"
+# The draw-mode byte. set_mouse_cursor_state writes it TWICE per show/hide:
+# the transient +2/+1 (show) or -2/-1 (hide) that draw_mouse_cursor reads,
+# then a fixed 1 (show) / 0 (hide) after the call returns. Only the second
+# write survives into this column.
+"a2d8" = "ds:0xa2d8:i8"
+# The cursor's "last drawn" rectangle. READ by set_mouse_cursor_state
+# (2a21:2e2b/2e32/2e36 and 2e6b/2e72/2e76): the sign of a2de picks whether
+# the show/hide redraw is handed (a2da, a2dc) or the freshly clamped pointer.
+# WRITTEN by draw_mouse_cursor, not by this routine.
+"a2da" = "ds:0xa2da:i16"
+"a2dc" = "ds:0xa2dc:i16"
+"a2de" = "ds:0xa2de:i16"
+"a2e0" = "ds:0xa2e0:i16"
+# draw_mouse_cursor's pending-damage extent. Not touched by
+# set_mouse_cursor_state; seeded because its sign picks the callee's path,
+# and NOT a sentinel because the callee clobbers it.
+"a2be" = "ds:0xa2be:i16"
+"a2c0" = "ds:0xa2c0:i16"
+"a2c6" = "ds:0xa2c6:i16"
+"a2c8" = "ds:0xa2c8:i16"
+# Far pointer to the cursor's source bitmap descriptor, dereferenced by
+# draw_mouse_cursor (`les bx,[0xa2ba]`). Held null, on ad14/ad16's reasoning.
+a2ba_off = "ds:0xa2ba:u16"
+a2ba_seg = "ds:0xa2bc:u16"
+# Far pointer to the SOURCE bitmap descriptor draw_mouse_cursor blits from
+# (`les bx,[bp-0x16]` fed from these at 2a21:2bb4). Held null for the same
+# reason. Only reachable past the ad26 gate, which this sweep holds shut.
+"ad10" = "ds:0xad10:u16"
+"ad12" = "ds:0xad12:u16"
+# Four cursor offsets draw_mouse_cursor adds to the composite position before
+# handing them to the driver (2a21:2cf0..2d08). Read-only, and read on every
+# drawing case, so they are pinned rather than left at whatever the image had.
+"a2ca" = "ds:0xa2ca:i16"
+"a2cc" = "ds:0xa2cc:i16"
+"a2ce" = "ds:0xa2ce:i16"
+"a2d0" = "ds:0xa2d0:i16"
+# The two screen-blit slots of the DS:0xa0ae driver table that
+# draw_mouse_cursor reaches through. 0000:0000 in the raw image; the
+# generator points both at a bare `retf`.
+a0ae_off = "ds:0xa0ae:u16"
+a0ae_seg = "ds:0xa0b0:u16"
+a0be_off = "ds:0xa0be:u16"
+a0be_seg = "ds:0xa0c0:u16"
+# draw_mouse_cursor's x-alignment mask (2a21:2c8f `and ax,di`). Zero in the
+# image; pinned.
+"ad24" = "ds:0xad24:u16"
+# The two words the id*4 index lands on when it wraps the 16-bit effective
+# address: id 0x7fff gives bx = 0xfffc and (0xfffc + 0x200c) & 0xffff =
+# 0x2008. Declared so that wrap is a pinned input rather than image bytes.
+"2008" = "ds:0x2008:i16"
+"200a" = "ds:0x200a:i16"
+# Guards: three words neither set_mouse_cursor_state nor draw_mouse_cursor
+# writes, either side of the words they do. Seeded and read back (B8).
+"3b48" = "ds:0x3b48:u16"
+"3b4e" = "ds:0x3b4e:u16"
+"a2e2" = "ds:0xa2e2:u16"
+
+# The outgoing argument block of the `push cs / call 0x2b44` to
+# draw_mouse_cursor, read off the stack. Same licence as d_x0..d_cs above:
+# SS == DGROUP and `[target.layout] sp` is 0xff00, so with one argument
+# bp == 0xfef8 and the block lands at bp-8..bp-14. Nothing after the call
+# rewrites it, and draw_mouse_cursor's own frame starts at 0xfee8 and grows
+# down, so it cannot reach these.
+#
+# CAVEAT: these four addresses move with `[target.layout] sp`.
+c_y  = "ds:0xfef0:i16"   # arg 2, pushed at 2a21:2df9 / 2e32 / 2e3c (and 2e72 / 2e7c)
+c_x  = "ds:0xfeee:i16"   # arg 1, pushed at 2a21:2dfc / 2e36 / 2e3f (and 2e76 / 2e7f)
+c_cs = "ds:0xfeec:u16"   # `push cs` at 2a21:2dfd / 2e40 / 2e80  -> 0x1a21
+c_ip = "ds:0xfeea:u16"   # the near call's return offset: which call site ran.
+                         # 0x2e01 shape branch, 0x2e44 show, 0x2e84 hide.
+# One word deeper: the CS half of the far return address that
+# draw_mouse_cursor's own `lcall 0x1a21,0xb028` (2a21:2d61, the backing-store
+# restore blit) pushes, at draw_mouse_cursor's bp-0x2c. Three-valued and it
+# is the ONLY place the transient ds:a2d8 becomes visible - see the
+# generator's "the one thing this fixture could not see" section.
+#   0xc0de  seeded, and untouched: draw_mouse_cursor made no call at all
+#   0x5aa5  the pinned ds:a2d0 that the `lcall [0xa0be]` at 2d09 left there:
+#           it drew, but skipped the restore blit
+#   0x1a21  the restore blit ran
+blit_cs = "ds:0xfebc:u16"
+
+# ---------------------------------------------------------------------------
+
 # 
 
 # ---------------------------------------------------------------------------
@@ -2289,4 +2394,33 @@ out = ["ax:u16", "c600", "c62a"]
 [fn.string_pixel_width.emit]
 rust_const = "STRING_WIDTH_VECTORS"
 rust_elem = "i16"
+rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_2d90 - set_mouse_cursor_state(n). 183 far call sites, the most
+# depended-upon unported routine in the image. See the generator's NOTES.
+[fn.set_mouse_cursor_state]
+addr = "2a21:2d90"
+call = "far-cdecl"
+generator = "/tmp/claude-1000/-home-pable-git/a4aec822-6311-4c9c-befb-5cc86a1be120/scratchpad/oracle-out/set_mouse_cursor_state/generator.py"
+args = ["arg"]
+in = [
+    "arg", "mouse_x", "mouse_y", "mouse_depth",
+    "cursor_shapes", "2008", "200a", "a2d4",
+    "a2d2", "a2d8", "a2da", "a2dc", "a2de", "a2be", "ad26",
+    "3b48", "3b4e", "a2e2",
+]
+out = [
+    "c_ip", "c_cs", "c_x", "c_y", "blit_cs",
+    "cursor_hot_x", "cursor_hot_y", "a2d6", "a2d2", "a2d8", "mouse_depth",
+    "a2da", "a2dc", "a2de", "a2e0",
+    "mouse_x", "mouse_y", "cursor_shapes",
+    "3b48", "3b4e", "a2e2",
+]
+
+[fn.set_mouse_cursor_state.emit]
+rust_const = "MOUSE_CURSOR_STATE_VECTORS"
+rust_elem = "i32"
 rust_vis = "pub(super)"
