@@ -63,6 +63,10 @@ bands = "0x44:u16[5][12]"   # 5 gears x 3 rows x (lo, hi, accel, pad)
 # Words the traffic mover reads BACK are declared i16 — its outputs are
 # genuinely signed (lateral offsets, segment deltas).
 [words]
+# Declared 2026-08-08 for set_player_car_palette. Named by DGROUP offset, per
+# B9: their meaning is observed, not established.
+ad2f = "ds:0xad2f:u8"             # nonzero => also reprogram the hardware regs
+paint_table = "ds:0x4d1e:u8[18]"  # the paint table: 6 records x 3 bytes
 a9c6 = "ds:0xa9c6:i16"
 a55e = "ds:0xa55e:u16"
 a100 = "ds:0xa100:u16"
@@ -1687,3 +1691,30 @@ bucket = "renderer"
 "3925:16c8" = "renderer"  # was simulation
 "3925:1bba" = "renderer"  # was simulation; the pass called it input, which the atlas has no bucket for
 "3925:2714" = "renderer"  # was simulation
+
+# ---------------------------------------------------------------------------
+# FUN_1001_672c — `set_player_car_palette(id)`: the player car's paint, 6
+# callers, among them `paint_shop_screen` right after a respray. Far-cdecl, one
+# word argument at [bp+6], no return value: the whole result is four bytes of
+# DGROUP. Two of them (`pal_shadow[6..7]`) are the live EGA register shadow and
+# two (`pal_menu[6..7]`) patch the menu palette table, which is why the colour
+# survives into menus — a fixture that pinned only the first pair would let a
+# port lose the paint on the next menu and stay green.
+#
+# All four are `in` as well as `out`: the routine returns without touching them
+# unless `ad1c` is -2 or -6, and "untouched" is only observable against a seeded
+# value. `paint_table` is read but not written by the cases — it is real,
+# file-backed game data, so the generator reports it through `setup` into the
+# fixture header instead of overwriting it.
+[fn.set_player_car_palette]
+addr = "1001:672c"
+call = "far-cdecl"
+generator = "generators/set_player_car_palette.py"
+args = ["id"]
+in = ["ad1c", "ad2f", "id", "pal_shadow[6]", "pal_shadow[7]", "pal_menu[6]", "pal_menu[7]"]
+out = ["pal_shadow[6]", "pal_shadow[7]", "pal_menu[6]", "pal_menu[7]"]
+
+[fn.set_player_car_palette.emit]
+rust_const = "PLAYER_CAR_PALETTE_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
