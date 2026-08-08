@@ -460,11 +460,24 @@ def jump_table_targets(target, gseg: int, ins, recent,
                     f"refusing the table rather than the part of it that "
                     f"looks right")
 
+    # Report *how many* entries fail the decode, not just the first. The
+    # difference is the whole diagnosis: one bad entry in nine means the
+    # placement is right and something else is going on at that one address,
+    # while nine bad entries in nine means this was never a table. Stopping at
+    # the first failure made those two read identically, and told a reader to
+    # go and dump the bytes to find out which they had — `1001:51dc` cost
+    # exactly that.
     md = _decoder(target)
-    for t in targets:
-        if not list(md.disasm(bytes(target.lm[base + t: base + t + 16]), t, count=1)):
-            return [], (f"entry {t:#06x} does not decode — refusing the whole "
-                        f"table rather than part of it")
+    bad = [t for t in targets
+           if not list(md.disasm(bytes(target.lm[base + t: base + t + 16]),
+                                 t, count=1))]
+    if bad:
+        shown = ", ".join(f"{t:#06x}" for t in bad[:4])
+        more = f" +{len(bad) - 4}" if len(bad) > 4 else ""
+        verb = "does not" if len(bad) == 1 else "do not"
+        return [], (f"{len(targets) - len(bad)} of {len(targets)} entries "
+                    f"decode; {shown}{more} {verb} — refusing the whole table "
+                    f"rather than the part of it that looks right")
     return targets, (f"{count} entries {why_base} {disp:#06x}, bound "
                      f"`cmp reg, {bound}`{why_count}")
 

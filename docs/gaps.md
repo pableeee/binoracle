@@ -849,6 +849,44 @@ still 76%. Everything left in the declined table is a shape this resolver does
 not handle rather than a table it is reading wrong, which is the first time
 that has been true.
 
+### G13 — One arm of `1001:51dc` is not an instruction boundary — 🔎 open (2026-08-08)
+
+The last table-shaped refusal in SR2, and the resolver is now specific enough
+about it to state the puzzle instead of hiding it.
+
+The placement is not in doubt. The jump at `1001:51dc` is five bytes, a `nop`
+pads to the word, and the table starts at `0x51e2`:
+
+    51db  93              xchg bx, ax
+    51dc  2e ff a7 f2 51  jmp word ptr cs:[bx + 0x51f2]
+    51e1  90              (alignment)
+    51e2  54 51 5a 51 74 51 7a 51 6a 51 94 51 50 4f 8c 51 50 4f
+    51f4  8b e5 5d c3     mov sp, bp ; pop bp ; ret
+
+`0x51f4` is the function's epilogue and the target of a direct `jmp 0x51f4`
+from `1001:4eaa`, so the table runs from the jump to exactly there: **nine
+words**, matching `sub ax, 9 ; cmp ax, 8 ; jbe ; shl ax, 1` precisely. The
+displacement `0x51f2` is `0x10` past the base, the same "lowest case is 8"
+bias six other SR2 tables have.
+
+**Eight of the nine entries decode. `0x517a` does not** — it lands two bytes
+into `e9 48 fe` (`jmp 0x4fc3` at `0x5178`), and `fe /2` is not an encoding.
+Two others, `0x5154` and `0x5174`, decode but are not instruction boundaries
+under the natural walk either; the remaining six are clean arms.
+
+So this is not a table the resolver is reading wrong, and refusing it whole is
+still the right call (partial trust is the failure this gate exists to avoid).
+What is unexplained is why a table whose placement is provable holds an entry
+that cannot be a block leader. Possibilities not distinguished by anything
+read so far: the arms are correct and the *surrounding* decode is misaligned
+because the walk has not reached `0x5142`..`0x516f` from any leader; or the
+compiler emitted a table longer than the switch and the tail is dead; or these
+addresses are reached with a different alignment than the file's.
+
+**What would settle it:** a walk seeded at each of the nine arms
+independently, reporting which ones reach a `ret` without decoding garbage.
+That is a `binoracle disas` invocation per arm and nothing new in the tool.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**

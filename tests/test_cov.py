@@ -205,6 +205,30 @@ def test_a_whole_table_is_refused_rather_than_the_good_part():
     assert got == [], "three good arms do not license a fourth"
 
 
+def test_the_decode_gate_says_how_many_entries_failed_not_just_the_first():
+    """One bad arm in nine and nine bad in nine are different diagnoses.
+
+    `1001:51dc` reported only "entry 0x517a does not decode", which reads as
+    "this was never a table" — and it is not: eight of its nine entries decode
+    and its placement is provably right (the table runs from the jump to the
+    epilogue at `0x51f4`, exactly nine words). Finding that out meant dumping
+    bytes by hand. The count is the line that would have said it.
+    """
+    arms = [0x0120, 0x0130, 0x0140]
+    image = bytearray(_switch_image(0x0100, arms, 0x0100))
+    # `fe /2` is not an encoding: FE only defines /0 (inc) and /1 (dec).
+    image[0x0130:0x0132] = bytes([0xFE, 0x90])
+    got, why = _resolve(bytes(image), 0x0100)
+    assert got == []
+    assert "2 of 3 entries decode" in why
+    assert "0x0130 does not" in why, "singular, and it names which one"
+
+    image[0x0140:0x0142] = bytes([0xFE, 0x90])
+    got, why = _resolve(bytes(image), 0x0100)
+    assert "1 of 3 entries decode" in why
+    assert "0x0130, 0x0140 do not" in why
+
+
 def test_a_frame_slot_jump_is_named_as_one_not_as_a_missing_table():
     """`jmp word ptr [bp - 8]` is not a table anyone could follow.
 
