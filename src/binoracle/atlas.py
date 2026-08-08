@@ -345,7 +345,17 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                         target_fn = canonical(far)
                     elif (mnemonic == "call" and ins.operands
                             and ins.operands[0].type == X86_OP_IMM):
-                        target_fn = canonical((seg, ins.operands[0].imm))
+                        # Mask to 16 bits: IP wraps, and capstone computes a
+                        # near target as address + size + rel without wrapping.
+                        # A call near the top of a segment therefore yields an
+                        # offset past 0xFFFF, which the image-bounds guard below
+                        # does NOT catch — seg*16 + 0x102b4 still lands inside
+                        # the file. The result is a phantom function at an
+                        # address 16-bit code cannot express, sitting at rung 0
+                        # forever as a duplicate of the real one at
+                        # `imm & 0xFFFF`. SR2 had six. `far_target` has always
+                        # masked; this path was simply missed.
+                        target_fn = canonical((seg, ins.operands[0].imm & 0xFFFF))
                     else:
                         fn.indirect_calls += 1
                     # A far call whose operand bytes are really data yields a
@@ -373,7 +383,7 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     # must not join the local worklist.
                     if (ins.operands and ins.operands[0].type == X86_OP_IMM
                             and far_target(ins) is None):
-                        local.append(ins.operands[0].imm)
+                        local.append(ins.operands[0].imm & 0xFFFF)   # IP wraps
                     if mnemonic in ("jmp", "ljmp"):
                         break
                     off += ins.size
