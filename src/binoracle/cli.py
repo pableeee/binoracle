@@ -5,6 +5,7 @@
     binoracle diff   <fn> --shim CMD [--shrink]             live port comparison
     binoracle shrink <fn> --case JSON --shim CMD            minimize a divergence
     binoracle cov    <fn> [-n N] [--seed S]                 sweep block coverage
+    binoracle disas  <fn> [--depth N]                       disassemble it, and its callees
     binoracle probe  <fn> [-n N] [--seed S]                 state read/written
     binoracle abi    <fn> [-n N] [--seed S]                 determine the convention
     binoracle verified [-n N] [--baseline FILE] [--shim CMD]  verified-byte share
@@ -209,6 +210,14 @@ def _main(argv: list[str] | None = None) -> int:
     p_cov = sub.add_parser("cov", help="which blocks the sweep actually reached")
     _add_common(p_cov)
 
+    p_dis = sub.add_parser("disas", help="disassemble a function, and what it calls")
+    p_dis.add_argument("fn", help="[fn.<name>] in oracle.toml, or <gseg>:<off>")
+    p_dis.add_argument("-c", "--config", default="oracle.toml")
+    p_dis.add_argument("--depth", type=int, default=0,
+                       help="also disassemble callees, this many hops out "
+                            "(default 0). A short wrapper's substance is in "
+                            "its callees, so 1 is often the useful setting.")
+
     p_map = sub.add_parser("map", help="whole-binary atlas: functions, "
                                        "globals, dispositions, blind spots")
     p_map.add_argument("-c", "--config", default="oracle.toml")
@@ -287,6 +296,24 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"{e}", file=sys.stderr)
             return 2
         print(report.report())
+        return 0
+
+    if args.cmd == "disas":
+        from . import disas as disas_mod
+        # The project's own symbol registry, if it has one, so callees are
+        # named rather than left as bare addresses — the whole reason `--depth`
+        # is readable at all.
+        names = {}
+        if getattr(cfg, "map_seeds", None):
+            from . import atlas
+            try:
+                _keys, seeded = atlas._load_seeds(cfg.map_seeds)
+                base = cfg.target.layout.ghidra_base
+                names = {(seg + base, off): n for (seg, off), n in seeded.items()}
+            except Exception:
+                names = {}
+        print(disas_mod.render(
+            disas_mod.walk(cfg, args.fn, depth=args.depth), names), end="")
         return 0
 
     if args.cmd == "cov":
