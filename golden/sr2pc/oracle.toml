@@ -760,6 +760,96 @@ a2b2 = "ds:0xa2b2:u16"
 
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
+
+# NOTE: draw_ui_element's block redeclared 20ea, 3b3e, 881c, 9dc6, b874, b87c — already above.
+# One address, one name; b874/b87c are elem_stack/elem_sp.
+
+# --- draw_ui_element (FUN_2a21_4b96) ---------------------------------------
+# The element pointer table the routine indexes with `bx = elt*2`
+# (2a21:4bd4..4bd8). 36 entries so index 0x23 — one past the 0x22-entry jump
+# table in choose_idle_cursor_target — is still declared memory; 0x3ad8 + 36*2
+# = 0x3b20 stops short of mouse_x at 0x3b32.
+elt_table = "ds:0x3ad8:u16[36]"
+# The 0x12-byte UI records themselves, in a scratch buffer ABOVE the sweep's
+# initial sp (`[target.layout] sp` = 0xff00). Nothing in a sweep writes above
+# the initial sp — every push goes down from it — so this is a hole by
+# construction rather than by hoping a DGROUP address is unused.
+# 8 records x 9 words = 0xff02..0xff91.
+#   +0 flags   bit0 hotspot, bit1 last, bit5 -> ds:0xb886, (word & 0xffd8) = type
+#   +2 caption, +4 style, +6 action code, +8/+a/+c/+e rect, +0x10/+0x11 scancodes
+ui_recs = "ds:0xff02:i16[8][9]"
+# The 5-byte-per-entry style table draw_ui_record copies from when a record's
+# `+4` is > 0 (`si = [0x9dc6] + 5*style`, 2a21:44b9). Same scratch hole.
+style_tab = "ds:0xff92:u16[8]"
+# The element stack: `[0xb874 + [0xb87c]*2] = elt` then `[0xb87c]++`
+# (2a21:4bb3..4bc0). Written here, popped by 2a21:4cbc.
+# The four hit-test words reset to -1 at 2a21:4bc1..4bd3, and the region words
+# the walk fills in.
+b87e = "ds:0xb87e:i16"
+b880 = "ds:0xb880:i16"
+b882 = "ds:0xb882:i16"
+b884 = "ds:0xb884:i16"
+b886 = "ds:0xb886:u8"      # byte[elt_ptr] & 0x20   (2a21:4bf2..4bf9)
+b888 = "ds:0xb888:u16"     # first type-0x800 record  (2a21:46c3, in draw_ui_record)
+b88a = "ds:0xb88a:i16"     # type-0x800 counter
+b890 = "ds:0xb890:u16"     # first type-0x400/0x200 record
+b892 = "ds:0xb892:u8"
+b894 = "ds:0xb894:u16"     # the element's record-list head
+b898 = "ds:0xb898:i16"     # nearest-hit sentinel, written by invalidate_hotspot_hit_cache
+# The shared bounding-box accumulator (`p_draw_ui_element_shared3_rw1_x4`):
+# seeded 0x3e8/0x3e8/-1/-1 at 2a21:4c08..4c1d, min/maxed by walk_ui_records.
+"8824" = "ds:0x8824:i16"   # min x
+"8826" = "ds:0x8826:i16"   # min y
+"8828" = "ds:0x8828:i16"   # max x  -- and the >= 0 test at 2a21:4c4f
+"882a" = "ds:0x882a:i16"   # max y
+"8820" = "ds:0x8820:i16"   # bind_hotspot_keys latches the top of the element stack
+# The 5-byte draw-style block saved into [bp-8] at 2a21:4bfd..4c07 and copied
+# back at 4c2c..4c38. draw_ui_record clobbers it for records with `+4` > 0, so
+# the restore is observable. ad2d is a guard: the byte just past the block.
+ad28 = "ds:0xad28:u16"
+ad2a = "ds:0xad2a:u16"
+ad2c = "ds:0xad2c:u8"
+ad2d = "ds:0xad2d:u8"
+# bind_hotspot_keys / restore_key_bindings. keymap is the 256-byte
+# scancode->action table; only the low 96 entries are declared so the
+# declaration stops short of the key queue at 0x3be0.
+keymap = "ds:0x3b6e:u8[96]"
+keysave = "ds:0x1fbe:u8[32]"
+keyq = "ds:0x3be0:u16[8]"
+"3b36" = "ds:0x3b36:u16"
+"3b38" = "ds:0x3b38:u16"
+"3bd7" = "ds:0x3bd7:u8"
+# choose_idle_cursor_target's outputs and rand_below's 32-bit LCG seed.
+b196 = "ds:0xb196:i16"
+"2166" = "ds:0x2166:i16"
+"4a84" = "ds:0x4a84:u16"
+"4a86" = "ds:0x4a86:u16"
+# --- the refresh_screen_rect call, read off the stack ----------------------
+# The only observable effect of block 2a21:4c56 is the `lcall 0x1a21,0xb028`
+# at 4c82: refresh_screen_rect writes no DGROUP word at all. Its 8 pushed
+# arguments (0xfedc..0xfeea) do NOT survive - bind_hotspot_keys' frame at
+# 4c8a overwrites everything from 0xfeea down to 0xfed4. What survives is
+# refresh_screen_rect's OWN frame, which bottoms out below that: bp = 0xfed6,
+# `sub sp,0x14`, so its locals live at 0xfec2..0xfed4 and its driver call
+# pushes down to 0xfeb0. Nothing after 4c87 reaches below 0xfed4 as long as
+# ds:0x9730 == 0 (choose_idle_cursor_target is the one later callee that goes
+# deeper). CAVEAT: every address here moves with `[target.layout] sp`.
+q_w  = "ds:0xfec2:i16"   # [bp-0x14]  (~ad24 + x1 + 1) & ad24  -  (ad24 & x0)
+q_h  = "ds:0xfec4:i16"   # [bp-0x12]  min(y1, 0xc7) - y0 + 1
+q_x0 = "ds:0xfec6:i16"   # [bp-0x10]  the x0 it was handed
+q_y0 = "ds:0xfec8:i16"   # [bp-0x0e]  the y0 it was handed
+q_cs = "ds:0xfeb2:u16"   # `lcall [0xa0ae]` at 2a21:b091 -> 0x1a21
+# draw_mouse_cursor's backing-store restore blit, seen from THIS frame. When
+# set_mouse_cursor_state is entered from draw_ui_element the callee's bp is
+# 0xfed4, so the CS half of the far return that its `lcall 0x1a21,0xb028`
+# (2a21:2d61) pushes lands on ds:0xfea8. draw_ui_element zeroes ds:ad26 at
+# 2a21:4c1e BEFORE the show call at 4c3d, which is exactly what shuts that
+# blit - so this word is the only witness that the zeroing happened.
+m_blit_cs = "ds:0xfea8:u16"
+q_ip = "ds:0xfeb0:u16"   # its return offset, 0xb095. Seeded, so "no call" is a value.
+
+
+
 [fn.powertrain_step]
 addr = "1001:cb98"
 call = "near-cdecl"
@@ -2600,3 +2690,42 @@ out = [
     "key_latch", "3b3e", "3b3f", "1f4c",
     "1e7c", "1e7e",
 ]
+
+# ###########################################################################
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_4b96 - draw one UI element: reset the hit-test/region state, walk
+# the element's 0x12-byte record list through walk_ui_records, refresh the
+# damaged rectangle, rebind the keyboard shortcuts.
+[fn.draw_ui_element]
+addr = "2a21:4b96"
+call = "far-cdecl"
+generator = "generators/draw_ui_element.py"
+args = ["arg"]
+in = [
+    "arg",
+    "elt_table", "ui_recs", "style_tab", "9dc6",
+    "elem_stack", "elem_sp", "b87e", "b880", "b882", "b884", "b886",
+    "b888", "b88a", "b890", "b892", "b894", "b898",
+    "8820", "8824", "8826", "8828", "882a", "881c",
+    "ad26", "ad24", "ad28", "ad2a", "ad2c", "ad2d", "ad10", "ad12", "ad14", "ad16",
+    "keymap", "keysave", "keyq", "3b36", "3b38", "3b3e", "3bd7",
+    "9730", "20ea", "b196", "2166", "4a84", "4a86",
+    "mouse_x", "mouse_y", "mouse_depth", "a2d8", "a2da", "a2dc", "a2de",
+]
+out = [
+    "elem_stack", "elem_sp", "b87e", "b880", "b882", "b884", "b886",
+    "b888", "b88a", "b890", "b892", "b894", "b898",
+    "8820", "8824", "8826", "8828", "882a", "881c",
+    "ad26", "ad28", "ad2a", "ad2c", "ad2d",
+    "q_ip", "q_cs", "q_w", "q_h", "q_x0", "q_y0", "m_blit_cs",
+    "keymap", "keysave", "keyq", "3b36", "3b38", "3b3e",
+    "20ea", "b196", "2166",
+    "mouse_depth", "a2d8", "a2da", "a2dc", "a2de",
+    "elt_table", "ui_recs",
+]
+
+[fn.draw_ui_element.emit]
+rust_const = "DRAW_UI_ELEMENT_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
