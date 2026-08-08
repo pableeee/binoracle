@@ -818,6 +818,37 @@ that is the finding in miniature — the model of "the Borland shape" had been
 missing the one instruction that gives the bound its meaning, and nothing
 noticed while every real table happened to have it.
 
+#### And a table with no guard at all ends at the prologue — ✅ 2026-08-08
+
+The two remaining `no cmp reg, imm within 8 instructions` refusals,
+`44b0:0a00` and `44b0:197e`, are twin `scanf`-family format parsers — the same
+Borland routine at two addresses, and the map now credits both with an
+identical 141 blocks and 410 instructions, which is its own corroboration.
+Neither emits a bound, because the index is a nibble: `xlatb`, `shr al, cl`
+with `cl` set to 4 two instructions earlier. Tracking `cl` is exactly the
+register-following this resolver declines to do.
+
+It does not have to. Both put the table in the sixteen bytes immediately
+**below** their own entry point:
+
+    0x191c  83 19 8e 19 a2 19 d6 19 02 1a 0a 1a 33 1a 65 1a   <- 8 arms
+    0x192c  55 8b ec …                                        <- push bp; mov bp, sp
+
+`0x192c - 0x191c` is 0x10, exactly eight word entries, and the ninth word
+reads `0x8b55` — the prologue's own bytes. **The entry point ends the table
+the way the `ja` default ends a biased one**: a layout fact, checkable from
+two addresses the walk already holds, with no guess about a register in it.
+
+`jump_table_targets` takes the function entry as a new optional argument and
+uses it only in the no-guard case. A displacement at or past the entry leaves
+no gap to measure and still refuses, so the four `jmp dx` dispatches, the
+three `jmp [bp-8]` frame slots and `1001:51dc` are untouched.
+
+**Indirect jumps declined: 10 -> 8**, functions 847 -> 862, image claimed
+still 76%. Everything left in the declined table is a shape this resolver does
+not handle rather than a table it is reading wrong, which is the first time
+that has been true.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**

@@ -448,7 +448,7 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                         from . import cov as _cov
                         before = [seen_ins[o] for o in sorted(seen_ins) if o < off]
                         tgts, why = _cov.jump_table_targets(
-                            target, seg + 0x1000, ins, before)
+                            target, seg + 0x1000, ins, before, fn.off)
                         local.extend(tgts)
                         # Record either way. A resolver that only reports its
                         # successes lets a declined table read as "there was

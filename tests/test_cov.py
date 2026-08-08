@@ -312,6 +312,69 @@ def test_an_unscaled_index_halves_the_entry_count():
     assert "bounds bytes, not cases" in why
 
 
+def test_a_guardless_table_ends_at_the_functions_entry():
+    """No `cmp` at all, and the prologue is what bounds the table.
+
+    SR2's two `scanf`-family format parsers (`44b0:09ae`, `44b0:192c`) reach
+    their dispatch through a nibble — `xlatb`, then `shr al, cl` with `cl`
+    known only dynamically — so no bound is emitted. Both put their table in
+    the sixteen bytes immediately *below* the entry point, and in both the
+    ninth word reads `0x8b55`: the bytes of `push bp ; mov bp, sp`. The entry
+    ends the table the way a `ja` default ends a biased one.
+
+    Without this each was credited with 8 blocks and 44 instructions; the
+    real figures are 141 and 410.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+
+    entry = 0x0110
+    arms = [0x0140, 0x0150, 0x0160, 0x0170]
+    table = entry - 2 * len(arms)
+    buf = bytearray(0x10000)
+    for i, a in enumerate(arms):
+        buf[table + i * 2: table + i * 2 + 2] = a.to_bytes(2, "little")
+    buf[entry:entry + 3] = bytes([0x55, 0x8B, 0xEC])          # push bp; mov bp,sp
+    buf[entry + 3:entry + 8] = bytes([0x2E, 0xFF, 0xA7,
+                                      table & 0xFF, table >> 8])
+    for a in arms:
+        buf[a] = 0x90
+
+    image = bytes(buf)
+    jmp = list(md.disasm(image[entry + 3:entry + 8], entry + 3))[0]
+    target = _FakeTarget(image)
+
+    # Without the entry there is nothing to bound it with, and the refusal
+    # must stay a refusal rather than guessing a length.
+    got, why = cov.jump_table_targets(target, 0x1000, jmp, [])
+    assert got == [] and "no `cmp reg, imm`" in why
+
+    got, why = cov.jump_table_targets(target, 0x1000, jmp, [], entry)
+    assert got == arms, why
+    assert "ends at the function's entry" in why
+
+
+def test_a_guardless_table_above_the_entry_is_still_refused():
+    """The rule is a layout fact, not a licence to invent a count.
+
+    A displacement at or past the entry gives no gap to measure, so nothing
+    changes for it — which is what keeps the four `jmp dx` dispatches and
+    every genuine unknown reported rather than resolved.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    buf = bytearray(0x10000)
+    buf[0x00:0x05] = bytes([0x2E, 0xFF, 0xA7, 0x00, 0x02])   # table at 0x200
+    for i in range(4):
+        buf[0x200 + i * 2: 0x202 + i * 2] = (0x210 + i * 0x10).to_bytes(2, "little")
+    jmp = list(md.disasm(bytes(buf[0:5]), 0))[0]
+    got, why = cov.jump_table_targets(_FakeTarget(bytes(buf)), 0x1000, jmp, [], 0)
+    assert got == []
+    assert "no `cmp reg, imm`" in why
+
+
 def test_an_unbiased_table_still_reads_from_the_displacement():
     """The four tables that already resolved must not move under this.
 

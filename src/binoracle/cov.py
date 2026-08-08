@@ -206,7 +206,8 @@ def _doubles_a_register(ins) -> bool:
     return False
 
 
-def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
+def jump_table_targets(target, gseg: int, ins, recent,
+                       fn_entry: int | None = None) -> tuple[list[int], str]:
     """Resolve `jmp word ptr cs:[reg + disp]` — the Borland switch (G10).
 
     Returns the targets and a one-line account of how they were obtained, or
@@ -287,7 +288,54 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
                 default = window[i + 1].operands[0].imm & 0xFFFF
             break
     if bound is None:
-        return [], f"no `cmp reg, imm` within {_TABLE_LOOKBACK} instructions"
+        # **A table with no guard can still have a known end: the function's
+        # own prologue.** SR2's two `scanf`-family format parsers
+        # (`44b0:09ae`, `44b0:192c`) reach their dispatch through a nibble —
+        # `xlatb`, `shr al, cl` with `cl = 4` — so the range is bounded by the
+        # shift and no `cmp` is emitted at all. Both put the table *below* the
+        # entry point:
+        #
+        #     0x191c  83 19 8e 19 a2 19 d6 19 02 1a 0a 1a 33 1a 65 1a   <- 8 arms
+        #     0x192c  55 8b ec …                                        <- push bp
+        #
+        # `0x192c - 0x191c` is 0x10, exactly eight word entries, and entry 8
+        # reads `0x8b55` — the prologue's own bytes. So the entry point ends
+        # the table the way the `ja` default ends a biased one: a layout fact,
+        # not a guess about what `cl` held.
+        #
+        # Only the displacement can be the base here (there is no guard to
+        # derive another candidate from), and the distance test still has to
+        # pass, so a coincidental gap below an entry buys nothing.
+        gap = None if fn_entry is None else fn_entry - disp
+        if gap is None or not (0 < gap <= _TABLE_MAX * 2) or gap % 2:
+            return [], f"no `cmp reg, imm` within {_TABLE_LOOKBACK} instructions"
+        count = gap // 2
+        why_count = (f" (no guard; the table ends at the function's entry "
+                     f"{fn_entry:#06x}, {gap} bytes on)")
+        base = target.real_seg(gseg) * 16
+
+        def _entries(table: int):
+            raw = bytes(target.lm[base + table: base + table + count * 2])
+            if len(raw) < count * 2:
+                return None
+            return [int.from_bytes(raw[i * 2:i * 2 + 2], "little")
+                    for i in range(count)]
+
+        targets = _entries(disp)
+        if targets is None:
+            return [], "table runs off the end of the image"
+        if not (all(targets)
+                and all(abs(t - disp) <= _TABLE_REACH for t in targets)):
+            return [], (f"the {count} words below the entry do not all look "
+                        f"like arms of this function")
+        md = _decoder(target)
+        for t in targets:
+            if not list(md.disasm(bytes(target.lm[base + t: base + t + 16]),
+                                  t, count=1)):
+                return [], (f"entry {t:#06x} does not decode — refusing the "
+                            f"whole table rather than part of it")
+        return targets, (f"{count} entries at the displacement {disp:#06x}"
+                         f"{why_count}")
 
     # **The bound counts index units, and an index unit is not always a
     # case.** The usual shape doubles the index between the guard and the
@@ -490,7 +538,8 @@ def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
                 else:
                     before = [decoded_ins[o] for o in sorted(decoded_ins)
                               if o < off]
-                    tgts, why = jump_table_targets(target, fn.gseg, ins, before)
+                    tgts, why = jump_table_targets(target, fn.gseg, ins,
+                                                   before, fn.off)
                     if tgts:
                         for t in tgts:
                             leaders.add(t)
