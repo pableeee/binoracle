@@ -60,7 +60,7 @@ fixtures the reimplementation is tested against. Start with
 | Path | What |
 |---|---|
 | `src/binoracle/` | the tool (see module map in `docs/architecture.md`) |
-| `golden/sr2pc/` | production config + generators for the sr2pc golden tests — **scheduled to shrink** to just the 3 entries `test_golden_sr2pc.py` needs, once sr2pc's live oracle config moves to `sr2pc/oracle/`; see sr2pc's `CLAUDE.md` § "Oracle config: planned move out of binoracle" for the decided, not-yet-executed plan |
+| `golden/sr2pc/` | binoracle's **own** frozen regression fixture (7 functions: 3 for `test_golden_sr2pc.py`'s byte-parity check, 4 more for `test_abicheck.py`'s ABI recovery). NOT sr2pc's live oracle config — that moved to `sr2pc/oracle/` on 2026-08-08 (see sr2pc's `CLAUDE.md` § "Oracle config: planned move out of binoracle"). This directory and sr2pc's oracle now change independently |
 | `tests/` | unit tests (self-contained, incl. hand-assembled x86 in `test_backend_synthetic.py`) + golden parity |
 | `docs/` | architecture, config reference, generator guide, shim protocol, roadmap |
 

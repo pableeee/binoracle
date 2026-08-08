@@ -7,7 +7,10 @@ calling, reading back, fixtures, emission — is the tool's job.
 
 The worked example throughout:
 [`golden/sr2pc/generators/powertrain_step.py`](../golden/sr2pc/generators/powertrain_step.py),
-the SR2 other-car powertrain controller.
+the SR2 other-car powertrain controller — one of the seven functions kept in
+binoracle's own frozen regression fixture (2026-08-08). The other 33
+generators sr2pc's port actually uses day to day live in that project's own
+repo, at `sr2pc/oracle/generators/`, not here.
 
 ## The contract
 

@@ -5,7 +5,14 @@ One file per target binary, conventionally at the project root (the CLI's
 the toml's own directory; `$ENV_VARS` and `~` are expanded in the image and
 generator paths.
 
-A complete, production example: [`golden/sr2pc/oracle.toml`](../golden/sr2pc/oracle.toml).
+A worked, syntactically-complete example: [`golden/sr2pc/oracle.toml`](../golden/sr2pc/oracle.toml)
+— though as of 2026-08-08 that file is binoracle's own frozen regression
+fixture (seven functions, scoped to what `tests/test_golden_sr2pc.py` and
+`tests/test_abicheck.py` need), not a live project's config. A real
+production-scale example — the sr2pc port's actual day-to-day oracle,
+63 functions and 34 generators — lives in that project's own repo, at
+`sr2pc/oracle/oracle.toml`, and isn't linkable from here since it's a
+separate checkout.
 
 ## `[target]`
 
