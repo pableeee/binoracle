@@ -455,6 +455,38 @@ b866 = "ds:0xb866:u16"   # array[61]: just over it
 bc4a = "ds:0xbc4a:u16"   # below bc4c
 bc4e = "ds:0xbc4e:u16"   # above bc4c
 
+
+# --- draw_line_clipped (FUN_1dcb_7de4) --------------------------------------
+# The video driver's line primitive, slot 0x30 of the 20-entry far jump table
+# at DS:0xa0ae. Above DGROUP's file-backed portion, so 0000:0000 in the raw
+# image; the generator points it at a bare `retf`, as credit_bankroll and
+# show_message_box do for their slots. Declared as two words rather than a
+# u32 to match the a0ba_off/a0ba_seg precedent.
+a0de_off = "ds:0xa0de:u16"
+a0de_seg = "ds:0xa0e0:u16"
+
+# The five arguments this routine pushes for `lcall [0xa0de]`, read back off
+# the stack. Legitimate only because SS == DGROUP in this model and
+# `[target.layout] sp` is fixed at 0xff00: the routine's frame puts the
+# outgoing argument block at bp-14..bp-6 == ds:0xfee2..0xfeea, and nothing
+# after `add sp, 0xa` overwrites it. Named by DGROUP offset in spirit (B9) —
+# `d_` marks them as "what the driver call was handed", which is an
+# observation, not a claim about what the driver does with them.
+#
+# CAVEAT for whoever changes `[target.layout] sp`: these six addresses move
+# with it and would silently start reading unrelated stack. Nothing else in
+# the sr2pc config depends on `sp` this way.
+d_x0 = "ds:0xfee2:i16"   # arg 1 pushed at 1dcb:7f21 (SI)
+d_y0 = "ds:0xfee4:i16"   # arg 2 pushed at 1dcb:7f1e ([bp+8])
+d_x1 = "ds:0xfee6:i16"   # arg 3 pushed at 1dcb:7f1d (DI)
+d_y1 = "ds:0xfee8:i16"   # arg 4 pushed at 1dcb:7f1c (AX == [bp+0xc])
+d_c  = "ds:0xfeea:u16"   # arg 5 pushed at 1dcb:7f19 ([bp+0xe], the colour)
+# The far return address the `lcall` itself pushes. This pair — and only this
+# pair — says whether the call happened: d_ip == 0x7f26 (the `add sp, 0xa`
+# after it) and d_cs == 0x0dcb (this routine's runtime segment).
+d_ip = "ds:0xfede:u16"
+d_cs = "ds:0xfee0:u16"
+
 # 
 
 # ---------------------------------------------------------------------------
@@ -2030,3 +2062,51 @@ rust_const = "POOL_BOOKKEEPING_A_VECTORS"
 rust_elem = "i32"          # u16 state in a signed element: 0xffff must read
                            # as 65535, not -1, or the wrap claim inverts
 rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_7de4 — `draw_line_clipped(x0, y0, x1, y1, color)`.
+#
+# Cohen–Sutherland clipping against the window at DS:0x7e12, then a tail call
+# to the video driver's line primitive through `lcall [0xa0de]`. 126
+# instructions, 34 blocks, two near helpers (FUN_1dcb_0350 = y at a given x,
+# FUN_1dcb_0327 = x at a given y — both read, not inferred from push order).
+#
+# `far-cdecl` from the `retf` at 1dcb:7f2e. FIVE arguments: the body reads
+# [bp+6] [bp+8] [bp+0xa] [bp+0xc] [bp+0xe], and all 17 far call sites in the
+# image are `lcall 0x0dcb,0x7de4 ; add sp, 0x0a` (0x15b86, 0x15ba0, 0x15bb9,
+# 0x15be5, 0x15c11, 0x15c2c, 0x15c48, 0x15c64, 0x15c7c, 0x15c94, 0x15cd7,
+# 0x15cee, 0x15d07, 0x16fb7, 0x16fcf, 0x182e0, 0x182f8 — file offsets, decoded
+# from the bytes).
+#
+# NOTE `abi` reports only FOUR stack slots here (+0x4, +0x6, +0x8, +0xa, i.e.
+# [bp+6]..[bp+0xc]). That is an abicheck limitation, not a contradiction: it
+# `continue`s on `push` before scanning operands (abicheck.py:278), and
+# [bp+0xe] is only ever read by the `push` at 1dcb:7f19. The fifth argument is
+# established from the listing and the callers' `add sp, 0xa`.
+#
+# `probe`: FIVE DGROUP addresses touched over 2,774 cases, every one a read,
+# ZERO writes anywhere. Four are the clip window, the fifth is the vector.
+# This routine has no state of its own; its only output is the call it makes,
+# which is why the `d_*` words above exist.
+#
+# `cov`: 34/34 blocks, 126/126 instructions on the enumerated case set.
+[fn.draw_line_clipped]
+addr = "1dcb:7de4"
+call = "far-cdecl"
+generator = "generators/draw_line_clipped.py"
+args = ["x0", "y0", "x1", "y1", "color"]
+in = [
+    "clip_x0", "clip_y0", "clip_y1", "clip_x1",
+    "x0", "y0", "x1", "y1", "color",
+    "7e10", "7e1a",
+]
+# Read `out` in this order: the two-word "did it draw" flag first, then the
+# five arguments it drew with (meaningless unless the flag says it drew), then
+# the four clip words and the two neighbours — all six of which must come back
+# exactly as they went in, because this routine writes nothing.
+out = [
+    "d_ip", "d_cs",
+    "d_x0", "d_y0", "d_x1", "d_y1", "d_c",
+    "clip_x0", "clip_y0", "clip_y1", "clip_x1",
+    "7e10", "7e1a",
+]
