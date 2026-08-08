@@ -287,6 +287,19 @@ mouse_x = "ds:0x3b32:i16"
 mouse_y = "ds:0x3b34:i16"
 mouse_depth = "ds:0x3b3b:u8"
 
+# --- the mode-8 approach entry/advance set (check_approach_entry migration) --
+"9ae2" = "ds:0x9ae2:u16"   # route start segment
+b7ae = "ds:0xb7ae:u16"     # cold-start gate; set on the only path into a drive
+"1bc8" = "ds:0x1bc8:u16"   # destination id
+a568 = "ds:0xa568:u16"
+a56a = "ds:0xa56a:u16"
+a56c = "ds:0xa56c:u16"
+a33e = "ds:0xa33e:u16"
+aa9c = "ds:0xaa9c:i16"     # gate-post probe plane Y
+b8e6 = "ds:0xb8e6:i16"     # verge Y
+"986a" = "ds:0x986a:i16"   # camera lift
+ba8e = "ds:0xba8e:i16"     # road bend
+
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
 [fn.powertrain_step]
@@ -989,6 +1002,92 @@ generator = "generators/load_lib_sprite.py"
 args = ["id", "pool"]
 in = ["id", "pool", "w", "h", "masked", "csize", "body"]
 out = ["ax", "arena_cur", "bmp.hdr", "bmp.px"]
+
+
+# ---------------------------------------------------------------------------
+# The mode-8 approach set, migrated from tools/oracle/check_approach_entry.py.
+#
+# NONE of these carry an `[…emit]` block, and that is the open decision rather
+# than an oversight. Every value they produce was verified identical to what
+# the legacy script prints — 6/6 route pairs, 14/14 camera resets, 124/124
+# probes, 105/105 autopilot steps — but the port's committed fixtures for them
+# (CRAWL_V, PROBE_V, AUTOPILOT_V in cruise/aqueduct/paint.rs) are hand-written
+# shapes this emitter cannot reproduce: nested tuple rows, hex literals in one
+# column and decimal in the rest, per-column Rust types.
+#
+# Teaching the emitter every hand-written shape is a losing game. The
+# precedent is `check_projection.py`, which was accepted on value-identity and
+# had its consumer split into four typed tables. Doing the same to the three
+# tests in paint.rs is a port change and a human's call; until it is made,
+# naming a const here would promise a fixture nobody can consume.
+[fn.route_pair]
+addr = "1000:bc98"
+call = "near-cdecl"
+generator = "generators/approach_route.py"
+args = ["pt_ptr"]
+in = ["add6", "pt_ptr"]
+out = ["9ae2", "a2aa"]
+
+[fn.approach_camera_reset]
+addr = "1dcb:0736"
+call = "far-cdecl"
+generator = "generators/approach_camera.py"
+in = ["b7ae", "1bc8", "9ae2", "a55e"]
+out = [
+    "a55e", "a560", "a562", "a564", "a566", "a568", "a56a", "a56c",
+    "985c", "a7da", "a558", "b8d2", "a33e",
+]
+
+[fn.approach_gate_probe]
+addr = "1dcb:a2d8"
+call = "far-cdecl"
+generator = "generators/approach_probe.py"
+args = ["flags"]
+in = ["flags", "aa9c", "b8be", "bb8a", "b8e6", "986a", "ba8e", "a564"]
+out = ["ax:u16"]            # a hit flag, not a distance
+
+# FUN_1001_d2a8 again, reached as 1000:d2b8 — the same routine the forecourt
+# migration declares as `forecourt_autopilot` at 2a21-relative addressing.
+# Two entries for one address is deliberate here: they were swept from
+# different call sites with different argument sets, and collapsing them would
+# lose the second sweep rather than dedupe it.
+[fn.forecourt_lane_autopilot]
+addr = "1000:d2b8"
+call = "far-cdecl"
+generator = "generators/lane_autopilot.py"
+args = ["cam_x", "delta", "seg", "dest_x", "dest_seg"]
+in = ["cam_x", "delta", "seg", "dest_x", "dest_seg", "b8be", "bb8a"]
+out = ["ax:i16"]            # a signed lateral step
+
+# ---------------------------------------------------------------------------
+# FUN_1001_c5d8 — `build_opponent_powertrain`, the last unmigrated target of
+# capture_powertrain_tables.py. Verified value-identical to that script across
+# all 2,941 cases of the legal input domain, by driving the same cases through
+# the old sr2emu harness and comparing all eleven output fields.
+#
+# No emit block: its consumer would be the legacy `powertrain_oracle.rs`, a
+# bespoke struct with a label field and computed booleans that are not recorded
+# values at all. Reshaping that consumer is the same open decision as above.
+#
+# It reads four car-object fields it never initialises (+0x1c headers, +0x1e
+# muffler, +0x20 differential, +0x27 body-mod bits) — under binoracle the state
+# resets per case so they read as zeros and the sweep is reproducible, but the
+# binary's real answer is "whatever the DOS stack held". That indeterminacy is
+# the original's, and a port modelling the opponent build must not read the
+# fixture as saying the opponent has no headers.
+[fn.build_opponent_powertrain]
+addr = "1001:c5d8"
+call = "near-cdecl"
+generator = "generators/build_opponent_powertrain.py"
+args = ["model_id", "dest_ptr"]
+in = [
+    "model_id", "line", "trans", "engine", "axle", "intake", "carb",
+    "weight", "dest_ptr",
+]
+out = [
+    "player_pt.ratios", "player_pt.bands", "player_pt.gear_count",
+    "player_pt.redline", "player_pt.auto_flag", "player_pt.launch",
+]
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the remaining chunks of the graphics library.
