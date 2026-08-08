@@ -433,9 +433,9 @@ ba8e = "ds:0xba8e:i16"     # road bend
 # number anyone has shown to be -536.
 
 a0fe = "ds:0xa0fe:u16"   # the single read; copied verbatim into array[60]
-a31e = "ds:0xa31e:u16"   # array index, reset to 0
-a7d8 = "ds:0xa7d8:u16"   # array index, reset to 0x3c
-b7ec = "ds:0xb7ec:u16"   # array[0]
+pool1_depth = "ds:0xa31e:u16"  # array index, reset to 0 here; pool 1's frame index
+pool2_depth = "ds:0xa7d8:u16"  # array index, reset to 0x3c here; pool 2's
+pool_mark0  = "ds:0xb7ec:u16"  # array[0] — the watermark table's base entry
 b864 = "ds:0xb864:u16"   # array[60]  (0xb7ec + 2*0x3c)
 bc4c = "ds:0xbc4c:u16"   # zeroed here; menu_context (9b26) reads it instead
 
@@ -1952,20 +1952,81 @@ call = "far-cdecl"
 generator = "generators/drive_frame_driver_interactive.py"
 in = [
     "a0fc", "a0fe",
-    "a31c", "a31e", "a320",
-    "a7d6", "a7d8", "a7da",
-    "b7ea", "b7ec", "b7ee", "b826", "b862", "b864", "b866",
+    "a31c", "pool1_depth", "a320",
+    "a7d6", "pool2_depth", "a7da",
+    "b7ea", "pool_mark0", "b7ee", "b826", "b862", "b864", "b866",
     "bc4a", "bc4c", "bc4e",
 ]
 out = [
     "a0fc", "a0fe",
-    "a31c", "a31e", "a320",
-    "a7d6", "a7d8", "a7da",
-    "b7ea", "b7ec", "b7ee", "b826", "b862", "b864", "b866",
+    "a31c", "pool1_depth", "a320",
+    "a7d6", "pool2_depth", "a7da",
+    "b7ea", "pool_mark0", "b7ee", "b826", "b862", "b864", "b866",
     "bc4a", "bc4c", "bc4e",
 ]
 
 [fn.drive_frame_driver_interactive.emit]
 rust_const = "DRIVE_FRAME_DRIVER_INTERACTIVE_VECTORS"
 rust_elem = "i32"          # u16 bit patterns, widened so 0xa55a stays positive
+rust_vis = "pub(super)"
+
+
+# NOTE: pool1_depth / pool2_depth / pool_mark0 are declared once in
+# [words] above. This block was authored against its own copies of them;
+# drive_frame_driver_interactive had declared the same three addresses as
+# bare offsets a31e / a7d8 / b7ec, and the two were merged onto the
+# evidenced names. Two agents reading different routines found the same
+# 61-word table at DS:0xb7ec, from opposite ends.
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_9b40 — `pool_bookkeeping_a(n)`: pool 1's release half, and the
+# most depended-upon routine in the image that had no oracle. Eleven
+# instructions, three blocks, one word of argument, one word of state:
+#
+#     depth = 0 if n == 0 else (depth - n) mod 2**16
+#
+# Far cdecl — every one of the 19 direct call sites is `lcall 0x1a21,0x9b40`
+# (`1001:4c3a`, `4d4a`; `1dcb:3901`, `394a`, `3c49`, `8a7a`, `a61f`;
+# `2a21:11de`, `15de`, `2299`, `2a8e`, `8c67`, `b282`, `b69e`, `b9ad`;
+# `3925:0baa`, `2a78`, `2c1e`, `2e51` — scanned out of the load image, not
+# taken from a call graph) and the argument is at `[bp+6]`. No return value:
+# AX is whatever `sub` left and nothing reads it, so no `ret` is declared.
+#
+# `pool1_depth` is in BOTH `in` and `out` because the routine reads it and
+# writes it, and because that is the only way the reset arm is observable:
+# `n == 0` storing 0 looks exactly like `n == 0` storing nothing unless the
+# depth was nonzero going in. The generator's exhaustive cross pairs `n == 0`
+# with all 60 nonzero legal depths for that reason.
+#
+# `pool2_depth` and `pool_mark0` are results BY OMISSION, on the
+# `set_target_speed`/`band_hi` pattern: seeded with 0x5AA5 / 0xA55A, values
+# no pool state produces, and declared in both `in` and `out` so every row
+# records the sentinel going in and the same sentinel coming out.
+# `2a21:9b40..9b55` writes exactly one word, `0xa31e`, and neither of these.
+# `pool_bookkeeping_b` (`FUN_2a21_9b56`) sits 22 bytes later, takes the same
+# one-word argument, special-cases zero the same way — and *adds* rather than
+# subtracts, resets to 0x3c rather than 0, and also writes `DS:0xb864`. A
+# port that wires this one to the wrong pool, or writes one of the pair by
+# copying the other, moves `pool2_depth`; a port that erases the popped
+# watermark on release moves `pool_mark0`.
+#
+# NOT witnessed, and the docstring says so: no direct call site passes 0 or
+# a negative word. Fourteen sites push the literal 1, one pushes 2, one 3,
+# two push 6, and `3925:2e51` computes `2 - (DS:0xad24 >> 1)`, which is 6 for
+# the EGA mask 0xfff8 that `video_mode_init` installs. The reset arm at
+# `2a21:9b4a` is therefore a real block of the binary with no caller behind
+# it in this scan — swept anyway, because an unreached block is one a port is
+# free to get wrong, but it is not evidence about what the game does.
+[fn.pool_bookkeeping_a]
+addr = "2a21:9b40"
+call = "far-cdecl"
+generator = "generators/pool_bookkeeping_a.py"
+args = ["n"]
+in = ["n", "pool1_depth", "pool2_depth", "pool_mark0"]
+out = ["pool1_depth", "pool2_depth", "pool_mark0"]
+
+[fn.pool_bookkeeping_a.emit]
+rust_const = "POOL_BOOKKEEPING_A_VECTORS"
+rust_elem = "i32"          # u16 state in a signed element: 0xffff must read
+                           # as 65535, not -1, or the wrap claim inverts
 rust_vis = "pub(super)"

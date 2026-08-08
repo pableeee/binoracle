@@ -29,12 +29,12 @@ addresses look arbitrary. Two sibling routines index a word array:
                                                     [bx - 0x4812] is bx's +1
 
 `0x10000 - 0x4814 = 0xb7ec`, so the array is based at `DS:0xb7ec` and is
-indexed by `a7d8` and by `a31e`. Read the five stores through that:
+indexed by `pool2_depth` and by `pool1_depth`. Read the five stores through that:
 
-    a31e = 0                 index A := 0
+    pool1_depth = 0                 index A := 0
     array[0]  = 0            ( = 0xb7ec, the element index A now names)
     bc4c = 0
-    a7d8 = 0x3c              index B := 60
+    pool2_depth = 0x3c              index B := 60
     array[60] = [a0fe]       ( = 0xb7ec + 2*0x3c = 0xb864, index B's element)
 
 `0xb7ec` and `0xb864` are element 0 and element 60 of one array, not two
@@ -52,7 +52,7 @@ across them. The obvious port mistake is to notice the similarity and write
 one `reset()` helper. The three differ in exactly the words this fixture
 declares:
 
-| | `a31e` | `bc4c` | `array[0]` | `a7d8` | `a0fe` | `array[60]` |
+| | `pool1_depth` | `bc4c` | `array[0]` | `pool2_depth` | `a0fe` | `array[60]` |
 |---|---|---|---|---|---|---|
 | `FUN_2a21_9940` (2a21:9940) | 0 | 0 | 0 | 0x3c | **:= 0xfde8** | 0xfde8 |
 | **`FUN_2a21_9b0e`** (this) | 0 | **0** | **0** | 0x3c | *read only* | *[a0fe]* |
@@ -95,7 +95,7 @@ So the two discriminations this fixture is built around are:
 Being blunt about it, since the routine is eight instructions long:
 
 * **Store order.** The five destinations are distinct, so no case can
-  observe that `a31e` is written before `a7d8`. A port may store them in any
+  observe that `pool1_depth` is written before `pool2_depth`. A port may store them in any
   order and this fixture cannot tell.
 * **Anything about `array[1..59]` other than "not written here".** The
   memset trap proves this routine leaves them alone. It says nothing about
@@ -144,7 +144,7 @@ rows: `FUN_2a21_9940`-fused disagrees on 284 (the two survivors are the
 idempotence rows where `a0fe` already holds `0xfde8`), `menu_context`-fused
 on 203, `slots.fill(0)` on 284 (the two survivors are the rows whose
 neighbour profile is all-zero, which is exactly why there are two profiles),
-`a7d8` not reset on 202. A byte-truncated copy of `a0fe` disagrees on 275 and
+`pool2_depth` not reset on 202. A byte-truncated copy of `a0fe` disagrees on 275 and
 a sign-extended one on 268 — that pair is what the walking-ones/walking-zeros
 split buys.
 
@@ -159,9 +159,9 @@ this fixture is the column-by-column agreement, not the coverage figure —
 
 # --- the routine's own constants, so a consumer reads them out of the
 # fixture header instead of retyping them (2a21:9b0e disassembly above) ---
-CURSOR_B_RESET = 0x3C          # -> a7d8
-CURSOR_A_RESET = 0x0000        # -> a31e
-ARRAY_BASE = 0xB7EC            # DS offset of array[0]; a7d8/a31e index it
+CURSOR_B_RESET = 0x3C          # -> pool2_depth
+CURSOR_A_RESET = 0x0000        # -> pool1_depth
+ARRAY_BASE = 0xB7EC            # DS offset of array[0]; pool2_depth/pool1_depth index it
 ARRAY_INDEX_OF_B864 = 0x3C     # (0xb864 - 0xb7ec) // 2
 
 # FUN_2a21_9940's constant. Present in the a0fe alphabet on purpose: it is
@@ -175,7 +175,7 @@ SENT_ALT = 0xA55A
 
 # The five words the routine writes, in store order, with what it writes.
 # b864's value is a0fe and is filled per case.
-WRITTEN = ("a31e", "bc4c", "b7ec", "a7d8", "b864")
+WRITTEN = ("pool1_depth", "bc4c", "pool_mark0", "pool2_depth", "b864")
 
 # Columns that must come back exactly as they went in. Distinct values so a
 # store to the wrong neighbour names itself instead of just failing.
@@ -203,9 +203,9 @@ UNTOUCHED_ZERO = {k: 0x0000 for k in UNTOUCHED}
 # reads as three scalars and an array with its neighbours around each.
 COLUMNS = (
     "a0fc", "a0fe",
-    "a31c", "a31e", "a320",
-    "a7d6", "a7d8", "a7da",
-    "b7ea", "b7ec", "b7ee", "b826", "b862", "b864", "b866",
+    "a31c", "pool1_depth", "a320",
+    "a7d6", "pool2_depth", "a7da",
+    "b7ea", "pool_mark0", "b7ee", "b826", "b862", "b864", "b866",
     "bc4a", "bc4c", "bc4e",
 )
 
@@ -234,20 +234,20 @@ A0FE_ALPHABET = _bit_basis()
 # so "already correct" is a real row for it too.
 PHASE_B_A0FE = SENT
 PRIOR_ALPHABET = {
-    "a31e": (0x0000, 0x0001, SENT_ALT),   # 0 is both "zero" and "already right"
+    "pool1_depth": (0x0000, 0x0001, SENT_ALT),   # 0 is both "zero" and "already right"
     "bc4c": (0x0000, 0x0001, SENT_ALT),
-    "b7ec": (0x0000, 0x0001, SENT_ALT),
-    "a7d8": (0x0000, CURSOR_B_RESET, SENT_ALT),
+    "pool_mark0": (0x0000, 0x0001, SENT_ALT),
+    "pool2_depth": (0x0000, CURSOR_B_RESET, SENT_ALT),
     "b864": (0x0000, PHASE_B_A0FE, SENT_ALT),
 }
 
 # Phase-A prior: every written word holds something the routine must change,
 # so all five stores are visible on every one of the 38 bit-basis rows.
 PHASE_A_PRIOR = {
-    "a31e": 0xBEEF,
+    "pool1_depth": 0xBEEF,
     "bc4c": 0xCAFE,
-    "b7ec": 0xFACE,
-    "a7d8": 0x0001,        # not 0x3c
+    "pool_mark0": 0xFACE,
+    "pool2_depth": 0x0001,        # not 0x3c
     "b864": None,          # filled with ~a0fe: always differs from the target
 }
 
@@ -322,18 +322,18 @@ def cases(rng, n):
 
     # --- phase C: witnessed entry states ----------------------------------
     # cold BSS: every word zero, including the read. Everything the routine
-    # writes is already zero except a7d8, so this row is the one that pins
+    # writes is already zero except pool2_depth, so this row is the one that pins
     # the 0x3c on its own.
     yield from _yield(emit, _case(
         0x0000,
-        {"a31e": 0, "bc4c": 0, "b7ec": 0, "a7d8": 0, "b864": 0},
+        {"pool1_depth": 0, "bc4c": 0, "pool_mark0": 0, "pool2_depth": 0, "b864": 0},
         UNTOUCHED_ZERO))
     # immediately after FUN_2a21_9940: the idempotence row. Output must equal
     # input in all six principal columns, 0xfde8 included.
     yield from _yield(emit, _case(
         SIBLING_CONSTANT,
-        {"a31e": 0, "bc4c": 0, "b7ec": 0,
-         "a7d8": CURSOR_B_RESET, "b864": SIBLING_CONSTANT},
+        {"pool1_depth": 0, "bc4c": 0, "pool_mark0": 0,
+         "pool2_depth": CURSOR_B_RESET, "b864": SIBLING_CONSTANT},
         UNTOUCHED))
     # immediately after menu_context (2a21:9b26): bc4c non-zero and copied
     # into array[0]. The correct routine zeroes both; the fused port zeroes
@@ -341,15 +341,15 @@ def cases(rng, n):
     for neigh in (UNTOUCHED, UNTOUCHED_ZERO):
         yield from _yield(emit, _case(
             0x1234,
-            {"a31e": 0, "bc4c": 0x7777, "b7ec": 0x7777,
-             "a7d8": CURSOR_B_RESET, "b864": 0x1234},
+            {"pool1_depth": 0, "bc4c": 0x7777, "pool_mark0": 0x7777,
+             "pool2_depth": CURSOR_B_RESET, "b864": 0x1234},
             neigh))
     # mid-run: both cursors walked off their reset values by
     # pool_bookkeeping_a/b, array interior dirty.
     yield from _yield(emit, _case(
         0x0ABC,
-        {"a31e": 0x0007, "bc4c": 0x0042, "b7ec": 0x1111,
-         "a7d8": 0x0039, "b864": 0x2222},
+        {"pool1_depth": 0x0007, "bc4c": 0x0042, "pool_mark0": 0x1111,
+         "pool2_depth": 0x0039, "b864": 0x2222},
         UNTOUCHED))
 
     # --- top-up: volume, not new evidence ---------------------------------
