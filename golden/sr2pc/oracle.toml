@@ -401,6 +401,62 @@ b8e6 = "ds:0xb8e6:i16"     # verge Y
 "986a" = "ds:0x986a:i16"   # camera lift
 ba8e = "ds:0xba8e:i16"     # road bend
 
+
+# --- FUN_2a21_9b0e drive_frame_driver_interactive, and its two siblings ---
+#
+# Eight instructions, one read, five stores (2a21:9b0e..9b25):
+#
+#     ax = 0
+#     a31e = ax        ; 0
+#     bc4c = ax        ; 0
+#     b7ec = ax        ; 0
+#     a7d8 = 0x3c      ; 60
+#     ax   = [a0fe]
+#     b864 = ax
+#
+# The five destinations are NOT five independent scalars. FUN_2a21_9b96
+# (2a21:9b96) reads `[bx-0x4814]` with `bx = a7d8*2` and again with
+# `bx = a31e*2`, and pool_bookkeeping_b (2a21:9b56) writes `[bx-0x4814]`
+# with `bx = a7d8*2`. 0x10000-0x4814 = 0xb7ec, so there is a word array
+# based at ds:0xb7ec indexed by a7d8 and by a31e, and
+#   b7ec = array[0]                (the index a31e is reset to)
+#   b864 = array[0x3c] = array[60] (the index a7d8 is reset to; 0xb7ec+120)
+# That is a structural fact read off two other routines' addressing modes,
+# not a guess about what the array is for (B9): the names below stay bare
+# DGROUP offsets. The atlas has these as p_menu_context_shared* and lists
+# b7ec / b864 as unrelated scalars, which is the reading this fragment
+# corrects.
+#
+# Type: u16 throughout. Nothing in the family compares any of these signed
+# (pool_bookkeeping_b's only compare is `cmp a7d8, 0x3c` / `jne`), and the
+# value FUN_2a21_9940 seeds a0fe with is 0xfde8 — a bit pattern, not a
+# number anyone has shown to be -536.
+
+a0fe = "ds:0xa0fe:u16"   # the single read; copied verbatim into array[60]
+a31e = "ds:0xa31e:u16"   # array index, reset to 0
+a7d8 = "ds:0xa7d8:u16"   # array index, reset to 0x3c
+b7ec = "ds:0xb7ec:u16"   # array[0]
+b864 = "ds:0xb864:u16"   # array[60]  (0xb7ec + 2*0x3c)
+bc4c = "ds:0xbc4c:u16"   # zeroed here; menu_context (9b26) reads it instead
+
+# Sentinel neighbours. None of these is written by 2a21:9b0e; every one is
+# declared in both `in` and `out` and seeded with a value the routine cannot
+# produce, so `probe`'s "set by the cases but never seen touched" line is the
+# evidence that exactly five words move. a7d6 and a7da are already declared
+# above and are reused as a7d8's neighbours rather than duplicated.
+a0fc = "ds:0xa0fc:u16"   # below the read word
+a31c = "ds:0xa31c:u16"   # below a31e
+a320 = "ds:0xa320:u16"   # above a31e
+b7ea = "ds:0xb7ea:u16"   # array[-1]: below the base
+b7ee = "ds:0xb7ee:u16"   # array[1]:  the memset trap, low end
+b826 = "ds:0xb826:u16"   # array[29]: the memset trap, middle
+b862 = "ds:0xb862:u16"   # array[59]: the memset trap, just under the cursor
+b866 = "ds:0xb866:u16"   # array[61]: just over it
+bc4a = "ds:0xbc4a:u16"   # below bc4c
+bc4e = "ds:0xbc4e:u16"   # above bc4c
+
+# 
+
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
 [fn.powertrain_step]
@@ -1881,4 +1937,35 @@ out = ["7e10", "clip_x0", "clip_y0", "clip_y1", "clip_x1", "7e1a"]
 [fn.set_road_clip.emit]
 rust_const = "SET_ROAD_CLIP_VECTORS"
 rust_elem = "i32"
+rust_vis = "pub(super)"
+
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_9b0e — the arm FUN_1001_8d9e picks when b7ae == 0 && DS:0x1bc8 != 4
+# (sr2-symbols.md:857). 12 callers, 16 `lcall 0x1a21,0x9b0e` sites in the
+# image. Far frame, no arguments, no return value: `in` and `out` carry the
+# same eighteen words so that every column is either a witnessed store or a
+# witnessed non-store.
+[fn.drive_frame_driver_interactive]
+addr = "2a21:9b0e"
+call = "far-cdecl"
+generator = "generators/drive_frame_driver_interactive.py"
+in = [
+    "a0fc", "a0fe",
+    "a31c", "a31e", "a320",
+    "a7d6", "a7d8", "a7da",
+    "b7ea", "b7ec", "b7ee", "b826", "b862", "b864", "b866",
+    "bc4a", "bc4c", "bc4e",
+]
+out = [
+    "a0fc", "a0fe",
+    "a31c", "a31e", "a320",
+    "a7d6", "a7d8", "a7da",
+    "b7ea", "b7ec", "b7ee", "b826", "b862", "b864", "b866",
+    "bc4a", "bc4c", "bc4e",
+]
+
+[fn.drive_frame_driver_interactive.emit]
+rust_const = "DRIVE_FRAME_DRIVER_INTERACTIVE_VECTORS"
+rust_elem = "i32"          # u16 bit patterns, widened so 0xa55a stays positive
 rust_vis = "pub(super)"

@@ -130,10 +130,23 @@ is the idempotence row: a port whose store is missing is invisible unless
 some case enters with the wrong value there, and a port whose store is an
 OR or an increment is invisible unless some case enters with the right one.
 
-Neither phase consumes `rng`. Phases A, B and C are a fixed 285 cases and the
-fixture up to `-n 285` is seed-independent, which is the strongest form of B2
-there is. Above that a top-up draws `a0fe` and the five priors uniformly over
-the full 16-bit range; it adds no new kind of evidence, only volume.
+Neither phase consumes `rng`. Phases A, B and C are a fixed **286** cases
+(38 + 243 + 5, no duplicates between them) and the fixture up to `-n 286` is
+seed-independent, which is the strongest form of B2 there is. Above that a
+top-up draws `a0fe` and the five priors uniformly over the full 16-bit range;
+it adds no new kind of evidence, only volume.
+
+## Measured, not asserted
+
+286 rows replayed against the independent Python model above: 0 mismatches.
+The four wrong ports named in this docstring, replayed against the same 286
+rows: `FUN_2a21_9940`-fused disagrees on 284 (the two survivors are the
+idempotence rows where `a0fe` already holds `0xfde8`), `menu_context`-fused
+on 203, `slots.fill(0)` on 284 (the two survivors are the rows whose
+neighbour profile is all-zero, which is exactly why there are two profiles),
+`a7d8` not reset on 202. A byte-truncated copy of `a0fe` disagrees on 275 and
+a sign-extended one on 268 — that pair is what the walking-ones/walking-zeros
+split buys.
 
 ## Coverage
 
@@ -264,16 +277,16 @@ def setup(mem):
 
 
 def cases(rng, n):
-    """285 fixed cases, then a top-up to `n`.
+    """286 fixed cases, then a top-up to `n`.
 
     Phase A (38) — the bit basis on `a0fe`, hostile priors on all five
     written words, sentinel neighbours: proves the copy and all five stores.
-    Phase B (242) — the 3^5 prior cross product with `a0fe` fixed, deduped:
+    Phase B (243) — the 3^5 prior cross product with `a0fe` fixed:
     proves the five outputs do not depend on prior state.
     Phase C (5) — the states the routine is really entered from, run against
     both neighbour profiles where it matters.
 
-    `rng` is untouched until the top-up, so `-n 285` and below is seed
+    `rng` is untouched until the top-up, so `-n 286` and below is seed
     independent.
     """
     seen = set()
