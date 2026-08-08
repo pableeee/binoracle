@@ -183,6 +183,29 @@ _TABLE_REACH = 0x1000
 _OUT_OF_RANGE = {"ja", "jnbe", "jb", "jnae", "jae", "jnb"}
 
 
+def _doubles_a_register(ins) -> bool:
+    """Does this instruction multiply a register by two?
+
+    The three spellings a 16-bit compiler uses for "word entries": `shl r, 1`
+    (and its `sal` alias), `add r, r`, and the 8086's one-bit-only shift,
+    which capstone renders with an explicit `1` operand either way. A shift
+    by `cl` is *not* counted — the amount is not in the instruction, and
+    guessing it is exactly the kind of register-tracking this resolver
+    refuses to do badly (see the note on `recent`, above).
+    """
+    from capstone.x86 import X86_OP_IMM, X86_OP_REG
+
+    ops = ins.operands
+    if len(ops) != 2:
+        return False
+    if ins.mnemonic in ("shl", "sal"):
+        return ops[1].type == X86_OP_IMM and ops[1].imm == 1
+    if ins.mnemonic == "add":
+        return (ops[0].type == X86_OP_REG and ops[1].type == X86_OP_REG
+                and ops[0].reg == ops[1].reg)
+    return False
+
+
 def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
     """Resolve `jmp word ptr cs:[reg + disp]` — the Borland switch (G10).
 
@@ -265,7 +288,38 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
             break
     if bound is None:
         return [], f"no `cmp reg, imm` within {_TABLE_LOOKBACK} instructions"
-    count = bound + 1          # the guard is `jbe`, so the bound is inclusive
+
+    # **The bound counts index units, and an index unit is not always a
+    # case.** The usual shape doubles the index between the guard and the
+    # jump (`shl ax, 1`), so `cmp ax, n` bounds the *case* and the table has
+    # n+1 entries. But the compiler can also arrive at an already-doubled
+    # index and emit no scaling at all — SR2's sound driver does, at
+    # `3c57:2bde`:
+    #
+    #     sub ax, 0x80 ; test al, 0xf ; je …   <- low nibble must be zero
+    #     mov cl, 3 ; shr ax, cl                <- so ax lands on a multiple of 2
+    #     cmp ax, 0xc ; jbe …
+    #     xchg bx, ax ; jmp word ptr cs:[bx + 0x2be3]
+    #
+    # The `>>3` of a multiple of 16 is even by construction, so bx steps by
+    # two and the seven reachable cases are 0,2,…,12. Read as `bound + 1` the
+    # table is thirteen entries and overruns into code at 0xbf1 — which is
+    # precisely what the refusal reported ("entries 0..7 land near the table
+    # and 8..12 do not"). The base was right all along; only the count was
+    # wrong.
+    #
+    # The rule is structural: with no doubling between the guard and the
+    # jump, consecutive cases would read *overlapping* words, so the table
+    # cannot be well-formed unless the index is already scaled — hence
+    # `bound / 2 + 1`.
+    scaled = any(_doubles_a_register(p) for p in window[i + 1:])
+    if scaled:
+        count = bound + 1      # the guard is `jbe`, so the bound is inclusive
+        why_count = ""
+    else:
+        count = bound // 2 + 1
+        why_count = (f" (the index is not doubled between the guard and the "
+                     f"jump, so `cmp reg, {bound}` bounds bytes, not cases)")
     if not 1 <= count <= _TABLE_MAX:
         return [], f"implausible entry count {count}"
 
@@ -364,7 +418,7 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
             return [], (f"entry {t:#06x} does not decode — refusing the whole "
                         f"table rather than part of it")
     return targets, (f"{count} entries {why_base} {disp:#06x}, bound "
-                     f"`cmp reg, {bound}`")
+                     f"`cmp reg, {bound}`{why_count}")
 
 
 def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[

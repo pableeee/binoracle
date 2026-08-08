@@ -776,8 +776,47 @@ refused. That gate exists because a test that was written to check something
 else caught it.
 
 Left over: `3c57:2bde`, where the base *is* the displacement and the **count**
-is wrong (9 arms then 4 words of code), the three `jmp [bp-8]` frame slots and
-the four `jmp dx`. None of those is a table-placement problem.
+is wrong, the three `jmp [bp-8]` frame slots and the four `jmp dx`. None of
+those is a table-placement problem.
+
+#### The count, too, is not always what the bound says — ✅ 2026-08-08
+
+`3c57:2bde` was the last table-shaped refusal, and it needed no new base at
+all. `cmp reg, n` bounds the *case* only because the usual shape doubles the
+index on the way to the jump; SR2's sound driver arrives with the index
+already doubled and Borland emits no `shl`:
+
+    sub ax, 0x80 ; test al, 0xf ; je …    <- the low nibble must be zero
+    mov cl, 3 ; shr ax, cl                 <- so ax lands on a multiple of 2
+    cmp ax, 0xc ; jbe …
+    xchg bx, ax ; jmp word ptr cs:[bx + 0x2be3]
+
+`>>3` of a multiple of 16 is even by construction, so `bx` steps by two and
+the reachable cases are `0,2,…,12` — **seven** entries, not thirteen. The
+table runs `0x2be3`..`0x2bf1` and `0x2bf1` is a block the walk had already
+reached by a direct `jmp`, so the overrun was visible from inside: entries 8+
+were the bytes of `les bx, [0x986e]`, which is why the refusal named `0x986e`
+as its first far entry.
+
+The rule is structural rather than a pattern match on this one function. With
+no doubling between the guard and the jump, consecutive cases would read
+**overlapping words**; a well-formed table therefore requires an
+already-scaled index, hence `bound / 2 + 1`. `_doubles_a_register` counts
+`shl r, 1`, `sal r, 1` and `add r, r`, and deliberately does *not* count a
+shift by `cl` — the amount is not in the instruction, and guessing it is the
+register-tracking this resolver refuses to do badly.
+
+**Tables followed: 10 -> 11.** The other ten are byte-identical in the map,
+which is the check that matters for a change to a shared gate. The function
+gains 18 blocks and 103 instructions and seven callees it never showed, and
+the image's claimed fraction stays at 76% — new territory brings its own
+gaps, and one arrives with it: `44b0:197e`, reached only through the newly
+followed arms, declines for want of a `cmp` in its window.
+
+The synthetic switch fixture had to grow a `shl ax, 1` to keep passing, and
+that is the finding in miniature — the model of "the Borland shape" had been
+missing the one instruction that gives the bound its meaning, and nothing
+noticed while every real table happened to have it.
 
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 

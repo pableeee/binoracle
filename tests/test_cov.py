@@ -135,12 +135,20 @@ class _FakeTarget:
 
 
 def _switch_image(disp: int, arms: list[int], table_at: int) -> bytes:
-    """`cmp ax, n ; jbe +0 ; jmp word ptr cs:[bx + disp]` then the table."""
+    """`cmp ax, n ; jbe +0 ; shl ax, 1 ; jmp word ptr cs:[bx + disp]`, table.
+
+    The `shl` is not decoration. It is what makes `cmp ax, n` a bound on the
+    *case* rather than on a byte offset into the table, and a switch that
+    reaches the jump with an already-doubled index and no scaling means
+    something else by the same bound — see
+    `test_an_unscaled_index_halves_the_entry_count`.
+    """
     buf = bytearray(0x10000)
-    buf[0x00:0x05] = bytes([0x3D, len(arms) - 1, 0x00,   # cmp ax, imm16
-                            0x76, 0x00])                # jbe +0
+    buf[0x00:0x07] = bytes([0x3D, len(arms) - 1, 0x00,   # cmp ax, imm16
+                            0x76, 0x00,                 # jbe +0
+                            0xD1, 0xE0])                # shl ax, 1
     # ff a7 <disp16>  =  jmp word ptr [bx + disp16], with a 2e (cs:) override
-    buf[0x05:0x0A] = bytes([0x2E, 0xFF, 0xA7,
+    buf[0x07:0x0C] = bytes([0x2E, 0xFF, 0xA7,
                             disp & 0xFF, (disp >> 8) & 0xFF])
     for i, a in enumerate(arms):
         buf[table_at + i * 2: table_at + i * 2 + 2] = a.to_bytes(2, "little")
@@ -154,8 +162,8 @@ def _resolve(image, disp):
     md = Cs(CS_ARCH_X86, CS_MODE_16)
     md.detail = True
     target = _FakeTarget(image)
-    guard = list(md.disasm(image[0:5], 0))
-    jmp = list(md.disasm(image[5:0x0A], 5))[0]
+    guard = list(md.disasm(image[0:7], 0))
+    jmp = list(md.disasm(image[7:0x0C], 7))[0]
     return cov.jump_table_targets(target, 0x1000, jmp, guard)
 
 
@@ -239,14 +247,15 @@ def test_a_biased_table_is_placed_from_the_default_target():
     default = table + 2 * len(arms)     # ...so the `ja` lands here
 
     buf = bytearray(0x10000)
-    buf[0x00:0x05] = bytes([0x3D, len(arms) - 1, 0x00,          # cmp ax, 3
-                            0x77, 0x00])                        # ja +0 (patched)
+    buf[0x00:0x07] = bytes([0x3D, len(arms) - 1, 0x00,          # cmp ax, 3
+                            0x77, 0x00,                         # ja +0 (patched)
+                            0xD1, 0xE0])                        # shl ax, 1
     # capstone reads the branch target from the encoded rel8; place the `ja`
     # so its target is `default`.
     rel = default - 0x05
     assert 0 <= rel < 0x80
     buf[0x03:0x05] = bytes([0x77, rel])
-    buf[0x05:0x0A] = bytes([0x2E, 0xFF, 0xA7, disp & 0xFF, disp >> 8])
+    buf[0x07:0x0C] = bytes([0x2E, 0xFF, 0xA7, disp & 0xFF, disp >> 8])
     for i, a in enumerate(arms):
         buf[table + i * 2: table + i * 2 + 2] = a.to_bytes(2, "little")
     for a in arms:
@@ -255,12 +264,52 @@ def test_a_biased_table_is_placed_from_the_default_target():
     buf[default:default + 8] = bytes([0x8B, 0x1E, 0x02, 0xAA] * 2)
 
     image = bytes(buf)
+    guard = list(md.disasm(image[0:7], 0))
+    jmp = list(md.disasm(image[7:0x0C], 7))[0]
+    got, why = cov.jump_table_targets(_FakeTarget(image), 0x1000, jmp, guard)
+
+    assert got == arms, why
+    assert "biased" in why and f"{default:#06x}" in why
+
+
+def test_an_unscaled_index_halves_the_entry_count():
+    """`cmp reg, n` bounds bytes, not cases, when nothing doubles the index.
+
+    SR2's sound driver reaches `3c57:2bde` with an index that is already a
+    multiple of two — `(byte - 0x80) >> 3` where the low nibble is known
+    zero — so Borland emits no `shl` and `cmp ax, 0xc` bounds *twelve bytes*,
+    seven entries. Read as thirteen the table overruns into the code at
+    `0x2bf1`, which is exactly what that jump's refusal reported: "entries
+    0..7 land near the table and 8..12 do not". The base was never wrong.
+
+    Modelled here with the same layout, minus the `shl`.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+
+    arms = [0x0120, 0x0130, 0x0140]
+    table = 0x0100
+    buf = bytearray(0x10000)
+    buf[0x00:0x05] = bytes([0x3D, 2 * (len(arms) - 1), 0x00,   # cmp ax, 4
+                            0x76, 0x00])                        # jbe +0
+    buf[0x05:0x0A] = bytes([0x2E, 0xFF, 0xA7, table & 0xFF, table >> 8])
+    for i, a in enumerate(arms):
+        buf[table + i * 2: table + i * 2 + 2] = a.to_bytes(2, "little")
+    # Past the table is code, so a count of 5 would be refused rather than
+    # silently accepted — the test would pass for the wrong reason.
+    buf[table + 6: table + 14] = bytes([0x8B, 0x1E, 0x02, 0xAA] * 2)
+    for a in arms:
+        buf[a] = 0x90
+
+    image = bytes(buf)
     guard = list(md.disasm(image[0:5], 0))
     jmp = list(md.disasm(image[5:0x0A], 5))[0]
     got, why = cov.jump_table_targets(_FakeTarget(image), 0x1000, jmp, guard)
 
     assert got == arms, why
-    assert "biased" in why and f"{default:#06x}" in why
+    assert "3 entries" in why
+    assert "bounds bytes, not cases" in why
 
 
 def test_an_unbiased_table_still_reads_from_the_displacement():
