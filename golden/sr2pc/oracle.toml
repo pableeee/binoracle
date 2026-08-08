@@ -203,6 +203,48 @@ bb8a = "ds:0xbb8a:i16"
 # `[struct.mode8].strip` the array inside it. `probe` correctly reports it as
 # touched-but-undeclared; that is the right answer, not a gap.
 
+# --- the bankroll and the cash HUD (FUN_2a21_1df4 `credit_bankroll`) --------
+# The money. One signed 32-bit quantity spanning two words; declaring it as a
+# single i32 is the honest view — the routine's whole point is that the carry
+# out of 0xa9fc lands in 0xa9fe, and two independent u16 columns would let a
+# fixture look consistent while the carry was wrong.
+bankroll = "ds:0xa9fc:i32"
+# The three HUD words it writes after re-rendering the cash string. ad32 is
+# the input (written by whoever last drew on the status line); ad36 and ad3a
+# are derived from it unconditionally.
+ad32 = "ds:0xad32:i16"
+ad36 = "ds:0xad36:i16"
+ad3a = "ds:0xad3a:i16"
+# The "a string is being drawn" flag. credit_bankroll saves it, forces 1 for
+# the duration and restores the saved value, so on exit it must equal its
+# entry value however the renderer mangled it in between.
+ad3c = "ds:0xad3c:i16"
+# The x-coordinate passed straight through to show_status_string. Read, never
+# written; its *sign* picks that routine's branch (>= 0 draws at that column,
+# < 0 centres).
+ad3e = "ds:0xad3e:i16"
+# Video driver slot 3 — the far pointer show_status_string calls to put glyphs
+# on screen. Installed at runtime by whichever driver video_driver_select
+# picked, so in the raw image it is 0:0, and a sweep that leaves it there
+# executes the interrupt vector table as code. Declared so the generator can
+# point it at a bare `retf`; see that generator's docstring for why the stub
+# cannot reach an output column.
+a0ba_off = "ds:0xa0ba:u16"
+a0ba_seg = "ds:0xa0bc:u16"
+# Far pointer to the destination bitmap descriptor. Held null so the read is
+# the same mapped, constant memory on every case.
+ad14 = "ds:0xad14:u16"
+ad16 = "ds:0xad16:u16"
+# Gates show_status_string's second blit — the shadow pass, not the cash text.
+# Zero in the image (above DGROUP's file-backed 0x8810) and held there.
+ad26 = "ds:0xad26:u16"
+
+# --- clip_blit_rect (FUN_2a21_17ee) -----------------------------------------
+# The pixels-per-byte shift the planar driver installs (3 on EGA/VGA: every
+# horizontal term is `sar`ed by it and never shifted back). Read as a BYTE,
+# and re-read mid-flight at 2a21:1843 — so it is one input, not two.
+ad20 = "ds:0xad20:u8"
+
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
 [fn.powertrain_step]
@@ -731,6 +773,106 @@ bucket = "renderer"
 [map.segment.44b0]
 label = "Borland C runtime — int86x, string formatting, 32-bit muldiv"
 bucket = "runtime"
+
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_6180 — `rand_below(n)`, the game's only RNG. Far-cdecl, one word
+# argument, 28 callers. The 32-bit LCG state at DS:0x4a84 is already declared
+# above as rng_lo/rng_hi; it is both an input and an output, because the whole
+# point of the routine is that it advances. A fixture pinning only the return
+# value would let a port drift on the state and stay green for one call.
+[fn.rand_below]
+addr = "2a21:6180"
+call = "far-cdecl"
+generator = "generators/rand_below.py"
+args = ["n"]
+in = ["rng_lo", "rng_hi", "n"]
+out = ["ax:i16", "rng_lo", "rng_hi"]
+
+[fn.rand_below.emit]
+rust_const = "RAND_BELOW_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_1df4 — `credit_bankroll`: the money primitive, 8 callers. ONE 16-bit
+# signed argument at [bp+6] of a far frame, sign-extended by `cwd` into
+# `add [0xa9fc],ax ; adc [0xa9fe],dx`. Everything after that is the cash HUD
+# being re-rendered, which is why the sweep has to pin the render path too.
+[fn.credit_bankroll]
+addr = "2a21:1df4"
+call = "far-cdecl"
+generator = "generators/credit_bankroll.py"
+args = ["delta"]
+in = ["bankroll", "delta", "ad32", "ad3c", "ad3e"]
+out = ["bankroll", "ad36", "ad3a", "ad3c"]
+
+[fn.credit_bankroll.emit]
+rust_const = "BANKROLL_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# clip_blit_rect (FUN_2a21_17ee) — the blit clipper behind DS:0xa0ae, 11
+# callers. Far cdecl, 12 bytes of arguments: two FAR pointers to 18-byte
+# bitmap descriptors and two NEAR pointers to a six-word rectangle,
+# dereferenced through an explicit `ss:` override — coherent only because
+# SS == DGROUP in this model. `in` and `out` are the same pointer at every
+# caller; it clips in place.
+#
+# The three scratch blocks below sit at DGROUP 0xc100..0xc151 on the same
+# reasoning as [struct.fit]: above the highest global the atlas has ever
+# observed (ds:bc4c) and far below the frame this call builds, so nothing
+# aliases them. None of these offsets names anything in the image — the real
+# rectangle is a caller's stack local with no fixed address to model.
+[struct.rect]
+base = "ds:0xc100"
+
+[struct.rect.fields]
+w     = "0x00:i16"     # width, pixels in / bytes out
+h     = "0x02:i16"     # height, rows
+src_x = "0x04:i16"     # pixels in / bytes out
+src_y = "0x06:i16"
+dst_x = "0x08:i16"     # pixels in / bytes out
+dst_y = "0x0a:i16"
+
+# Only two fields of each descriptor are read: +0x02 (height) and +0x0e
+# (stride, BYTES per row). Width, plane size, the buffer pointers and the type
+# byte are never looked at, and are deliberately left undeclared — declaring
+# them would invent a dependency the binary does not have.
+[struct.src_desc]
+base = "ds:0xc120"
+
+[struct.src_desc.fields]
+height = "0x02:i16"
+stride = "0x0e:i16"
+
+[struct.dst_desc]
+base = "ds:0xc140"
+
+[struct.dst_desc.fields]
+height = "0x02:i16"
+stride = "0x0e:i16"
+
+[fn.clip_blit_rect]
+addr = "2a21:17ee"
+call = "far-cdecl"
+generator = "generators/clip_blit_rect.py"
+args = ["src_off", "src_seg", "dst_off", "dst_seg", "rect_in", "rect_out"]
+in = [
+    "kind", "ad20",
+    "src_h", "src_stride", "dst_h", "dst_stride",
+    "w", "h", "src_x", "src_y", "dst_x", "dst_y",
+]
+out = [
+    "rect.w", "rect.h", "rect.src_x", "rect.src_y",
+    "rect.dst_x", "rect.dst_y", "ax:i16",
+]
+
+[fn.clip_blit_rect.emit]
+rust_const = "CLIP_VECTORS"
+rust_elem = "i16"
+rust_vis = "pub(super)"
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the remaining chunks of the graphics library.
