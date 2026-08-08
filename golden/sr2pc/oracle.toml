@@ -562,17 +562,18 @@ out = [
     "part_free", "part_live", "rng_lo", "rng_hi",
 ]
 
-[fn.build_used_car.emit]
-rust_const = "BUILD_USED_CAR_VECTORS"
-rust_elem = "i32"
-rust_vis = "pub(super)"
+# NO `[…emit]` BLOCK, DELIBERATELY. The port models the *result* of building a
+# used car — a decoded loadout — rather than the construction: the binary
+# allocates through the DOS heap and links the car into the garage's intrusive
+# list, and Rust ownership replaced that list wholesale. So there is no call on
+# the port's side to compare a fixture against, and naming a const would
+# promise one that cannot exist. `oracle-diff.sh` records the same reasoning
+# for why the shim declines to serve it.
+#
+# Declared and swept anyway: the heap bookkeeping it performs — the freelist
+# heads, the live counts, the RNG draws — is ground truth nobody else records,
+# and whoever models the construction later inherits it.
 
-# ---------------------------------------------------------------------------
-# FUN_1001_c294 — `build_powertrain(car, dest)`, near-cdecl, two near
-# pointers. Turns a car's fitted parts into the gear/torque tables the race
-# simulation consumes. Only a part's *tier* reaches it — byte 0 of the 10-byte
-# catalog entry at DS:0x4504 + 10*index — never its condition, except the
-# engine's, which feeds the power scalar through FUN_1001_c02c.
 [struct.carobj]
 base = "ds:0xd000"
 
