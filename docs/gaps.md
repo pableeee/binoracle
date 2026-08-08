@@ -449,6 +449,59 @@ mean "no direct caller found" and the printed note still says so.
 Still open: register-indirect jumps with no table (`jmp bx`), and tables
 reached through `ds` rather than `cs`.
 
+### The 78% was partly invented — 2026-08-08
+
+Two changes on the same day, one a fix and one a retraction, and the second is
+the one worth reading.
+
+**The fix.** A displacement's *sign* is a rendering. A 16-bit effective address
+is computed modulo 2^16, so capstone's `jmp word ptr cs:[bx - 0x77e4]` is the
+table at `0x881c` and nothing about it is negative. Five SR2 sites were being
+declined as "non-positive displacement"; the operand is now masked before use
+and the resolver went from 9 tables to 15. This is B10 again: the text said
+minus, the operand said `0x881c`.
+
+**The retraction.** Those six extra tables were then checked one by one, which
+the previous nine never had been, and most of them are not tables at all.
+`1001:51dc`'s "entries" include `0x8b55` — the byte pair `55 8b`, which is
+`push bp ; mov bp, sp`, a function prologue. The resolver was reading **code
+as offsets**, and the gate that should have caught it — *every entry must
+decode* — is very nearly no test at all, because almost any 16-bit value is a
+valid x86 instruction somewhere. It had been passing them since the day it was
+written.
+
+What separates a real table from a false one is not decodability but
+**distance**, because an arm has to be a basic block of the function that owns
+the switch. Every SR2 table whose entries are visibly arms keeps them within
+`0x34a` of the table; every false one overshoots by an order of magnitude —
+`0x9399`, `0xbd20`. The gate is now `_TABLE_REACH = 0x1000`, three times the
+largest real arm and a seventh of the smallest false one, and the refusal
+names the offending entry so a wrong threshold is visible rather than silent.
+
+The cost of admitting it, honestly stated:
+
+| | before | after |
+|---|---|---|
+| tables resolved | 9 (6 of them false) | 3 |
+| functions | 847 | 845 |
+| image claimed | 78% | 76% |
+| `commit_video_mode` | 2,227 insns | 17 |
+| `garage_hub_dispatcher` | 1,952 | 277 |
+| `sell_spare_part` | 2,583 | 199 |
+| `video_driver_select` | 692 | 58 |
+
+So **the 76% -> 78% recorded above was mostly phantom**, and four functions
+were carrying instruction counts an order of magnitude too high — a routine
+credited with 2,227 instructions when it has 17 is not a rounding error, it is
+a different routine. `FUN_44b0_1904` and `FUN_44b0_192c` are named here
+because they were discovered *only* through an arm now believed false: if they
+turn out to be real, this is the record of how they were lost.
+
+The lesson is not "distance beats decoding". It is that the earlier entry
+reported a coverage gain and a caller-list fix and never spot-checked a single
+resolved table against the listing — the numbers moved the way the work was
+supposed to move them, which is precisely when nobody looks.
+
 ### The first attempt, and why it looked like progress
 
 `atlas.discover` builds the call graph with its own walk, so the obvious next

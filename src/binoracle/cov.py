@@ -165,6 +165,18 @@ _TABLE_LOOKBACK = 8
 #: Refuse anything larger. A plausible switch has tens of arms, not hundreds,
 #: and a bad bound read as a size is how a resolver walks off into data.
 _TABLE_MAX = 256
+#: How far from the table an arm may land. A switch's arms are basic blocks of
+#: the function that owns the switch, so they sit near it; an "arm" on the far
+#: side of the segment is the resolver reading code as offsets.
+#:
+#: Measured, not chosen. Every table in SR2 whose entries are visibly arms
+#: keeps them within 0x34a of the table (`1dcb:2711` 0x4a, `2a21:4ab0` 0x226,
+#: `3925:26fd` 0x34a). Every table whose entries are visibly *not* arms
+#: overshoots by an order of magnitude (`1001:51dc` 0x9399, `1001:4146`
+#: 0xbd20) — and its entries read as instruction bytes rather than offsets:
+#: `0x8b55` is `55 8b`, a `push bp ; mov bp, sp` prologue. 0x1000 is three
+#: times the largest observed arm and a seventh of the smallest false one.
+_TABLE_REACH = 0x1000
 
 
 def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
@@ -206,9 +218,18 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
         return [], "no cs override — the table is not in code"
     if op.mem.base == 0 or op.mem.index != 0:
         return [], "not a simple [base + disp] table"
-    disp = op.mem.disp
-    if disp <= 0:
-        return [], "non-positive displacement"
+    # A 16-bit effective address is computed modulo 2^16, so a displacement's
+    # sign is a *rendering* of the same bits and not a fact about the operand
+    # (B10). Capstone hands back `disp` sign-extended, which is how five real
+    # Borland switches — `jmp word ptr cs:[bx - 0x77e4]` at `1001:8806` among
+    # them — were being declined as "non-positive": -0x77e4 mod 2^16 is
+    # 0x881c, an ordinary table offset in that segment.
+    #
+    # Masking rather than widening the test to `disp != 0` is the point: the
+    # address the CPU forms is the masked one, so that is the one to read.
+    disp = op.mem.disp & 0xFFFF
+    if disp == 0:
+        return [], "zero displacement — `[reg]` has no table base"
 
     bound = None
     for prev in recent[-_TABLE_LOOKBACK:][::-1]:
@@ -228,6 +249,17 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
     if len(raw) < count * 2:
         return [], "table runs off the end of the image"
     targets = [int.from_bytes(raw[i * 2:i * 2 + 2], "little") for i in range(count)]
+
+    # "It decodes" is very nearly no test at all: almost any 16-bit value is a
+    # valid x86 instruction somewhere, so this gate passed tables made
+    # entirely of code bytes. Distance is the check that actually separates
+    # them, because it tests the one thing an arm must be — a block of *this*
+    # function — rather than a property every byte pair happens to have.
+    far = [t for t in targets if abs(t - disp) > _TABLE_REACH]
+    if far:
+        return [], (f"{len(far)} of {count} entries land more than "
+                    f"{_TABLE_REACH:#x} from the table ({far[0]:#06x}); these "
+                    f"are code bytes read as offsets, not arms")
 
     md = _decoder(target)
     for t in targets:

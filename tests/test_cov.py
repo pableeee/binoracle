@@ -112,3 +112,83 @@ def test_cli_cov(synthetic_project, capsys):
     out = capsys.readouterr().out
     assert "branchy (FUN_1000_0050)" in out
     assert "never reached" in out
+
+
+# --- jump tables (G10) ------------------------------------------------------
+#
+# Hand-assembled, no game data: a `cmp`/`jbe` guard, the `jmp word ptr
+# cs:[bx + disp]`, and a table of word offsets, laid out in one buffer.
+
+class _FakeTarget:
+    """The three things `jump_table_targets` asks a target for."""
+
+    class _Layout:
+        flat = False           # 16-bit, so `cs_mode` picks CS_MODE_16
+
+    def __init__(self, image, ghidra_base=0x1000):
+        self.lm = image
+        self.layout = self._Layout()
+        self._base = ghidra_base
+
+    def real_seg(self, gseg):
+        return gseg - self._base
+
+
+def _switch_image(disp: int, arms: list[int], table_at: int) -> bytes:
+    """`cmp ax, n ; jbe +0 ; jmp word ptr cs:[bx + disp]` then the table."""
+    buf = bytearray(0x10000)
+    buf[0x00:0x05] = bytes([0x3D, len(arms) - 1, 0x00,   # cmp ax, imm16
+                            0x76, 0x00])                # jbe +0
+    # ff a7 <disp16>  =  jmp word ptr [bx + disp16], with a 2e (cs:) override
+    buf[0x05:0x0A] = bytes([0x2E, 0xFF, 0xA7,
+                            disp & 0xFF, (disp >> 8) & 0xFF])
+    for i, a in enumerate(arms):
+        buf[table_at + i * 2: table_at + i * 2 + 2] = a.to_bytes(2, "little")
+    for a in set(arms):                       # make every arm decodable
+        buf[a] = 0x90                         # nop
+    return bytes(buf)
+
+
+def _resolve(image, disp):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    target = _FakeTarget(image)
+    guard = list(md.disasm(image[0:5], 0))
+    jmp = list(md.disasm(image[5:0x0A], 5))[0]
+    return cov.jump_table_targets(target, 0x1000, jmp, guard)
+
+
+def test_negative_displacement_is_a_spelling_not_a_sign():
+    """`[bx - 0x77e4]` is the table at 0x881c: 16-bit EAs wrap (G10).
+
+    SR2 has five of these and every one was declined as "non-positive
+    displacement", which cost the arms of `init_drive_bounds` among others.
+    """
+    arms = [0x8830, 0x8840, 0x8850]
+    image = _switch_image(-0x77E4 & 0xFFFF, arms, 0x881C)
+    # Capstone renders the displacement signed; the operand is the same bits.
+    got, why = _resolve(image, -0x77E4)
+    assert got == arms, why
+    assert "3 entries at 0x881c" in why
+
+
+def test_arms_far_from_the_table_are_refused():
+    """Code bytes read as offsets scatter across the segment; arms do not.
+
+    Without this the resolver accepted `1001:51dc`, whose "entries" include
+    0x8b55 — the bytes `55 8b`, a `push bp ; mov bp, sp` prologue — and
+    credited `commit_video_mode` with 2,227 instructions it does not have.
+    """
+    image = _switch_image(0x0100, [0x0120, 0x0130, 0xE58B], 0x0100)
+    got, why = _resolve(image, 0x0100)
+    assert got == []
+    assert "code bytes read as offsets" in why
+    assert "0xe58b" in why
+
+
+def test_a_whole_table_is_refused_rather_than_the_good_part():
+    """Partial trust is the failure this resolver is built to avoid."""
+    image = _switch_image(0x0100, [0x0120, 0x0130, 0x0140, 0xE58B], 0x0100)
+    got, _ = _resolve(image, 0x0100)
+    assert got == [], "three good arms do not license a fourth"
