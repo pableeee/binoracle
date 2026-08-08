@@ -63,6 +63,81 @@ bands = "0x44:u16[5][12]"   # 5 gears x 3 rows x (lo, hi, accel, pad)
 # Words the traffic mover reads BACK are declared i16 — its outputs are
 # genuinely signed (lateral offsets, segment deltas).
 [words]
+# ...paste from here...
+
+# --- the clip window (FUN_1dcb_36f0 set_road_clip / 36d6 set_mirror_clip) ---
+# Four consecutive words at DS:0x7e12. Field roles are established, not
+# guessed: `clip_poly` (FUN_1dcb_7f30) runs its four Sutherland-Hodgman
+# passes against 0x7e12 (left), 0x7e18 (right), 0x7e14 (top), 0x7e16
+# (bottom), and set_mirror_clip writes 0xf0/0x16/0x13f/0x2a against its
+# documented x 240..319, y 22..42 — so 0x7e14 is the top and 0x7e16 the
+# bottom, which is NOT their address order. Signed: `clip_poly` and
+# `draw_line_clipped` compare screen coordinates that go negative, and the
+# port's `ClipWin` holds them as i32.
+clip_x0 = "ds:0x7e12:i16"   # left   — set_road_clip writes 0
+clip_y0 = "ds:0x7e14:i16"   # top    — set_road_clip writes 0x12
+clip_y1 = "ds:0x7e16:i16"   # bottom — set_road_clip writes 0x65
+clip_x1 = "ds:0x7e18:i16"   # right  — set_road_clip writes 0x13f
+# The words either side of the window, declared ONLY so the sweep can prove
+# the write set is exactly the four above. Named by DGROUP offset (B9): what
+# they are for is not established here, only that this routine leaves them
+# alone. Both are in `in` and `out` — "untouched" is unobservable unless a
+# value was there first.
+"7e10" = "ds:0x7e10:u16"
+"7e1a" = "ds:0x7e1a:u16"
+
+# ...paste to here...
+
+
+# --- (2) AT THE END OF THE FILE, its own top-level blocks ------------------
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_36f0 — `set_road_clip()`: install the road view's clip window.
+#
+# Five instructions, one block, zero reads, four writes:
+#
+#     ds:0x7e12 = 0x0000   ds:0x7e14 = 0x0012
+#     ds:0x7e16 = 0x0065   ds:0x7e18 = 0x013f          (then `retf`)
+#
+# i.e. x 0..319, y 18..101 — roof line to the top of the dashboard. The port
+# has it as `ClipWin::ROAD` (framebuffer.rs:695) and the values agree.
+#
+# NO `args`. The routine takes none: it never touches BP or reads the stack.
+# `abi` reports "no incoming arguments observed" and then says so plainly —
+# "a function that takes nothing looks identical under every convention —
+# this is not a check". So the convention here is settled by the *return*,
+# not by abi: the body ends in `retf`, hence `far-cdecl`. `probe` is the
+# real evidence for the argument claim: 0 reads, at any address, ever.
+# Note that its sibling `set_mirror_clip` (36d6) ends
+# in a NEAR `ret` and is entered `push cs ; call`, so the two are not
+# interchangeable declarations even though they are the same five stores.
+# Both entry conventions occur for THIS routine too: six call sites reach it
+# with a real `lcall 0x0dcb,0x36f0` and two (1dcb:5a33, 1dcb:6b69) build the
+# far frame by hand with `push cs ; call 0x36f0`. Same frame either way, so
+# one declaration covers all eight sites.
+#
+# Seven callers, eight call sites, all in segment 1dcb, decoded from the
+# bytes rather than taken from the call graph:
+#   1dcb:5a33  (in FUN_1dcb_5a2c, the driver's-door window's exit path)
+#   1dcb:6b69  (in world_painter, FUN_1dcb_6a32)
+#   1dcb:a1ab  (in approach_paint_forward, FUN_1dcb_a094 — immediately
+#               before the 1dcb:a1b0 call to band_approach)
+#   1dcb:aaa4  (in FUN_1dcb_a92a, unidentified)
+#   1dcb:b712  1dcb:b7d0  (both in draw_other_car, FUN_1dcb_af98 — the
+#               routine that swaps in set_mirror_clip for the mirrored pose
+#               and puts the road window back, exactly the pairing this
+#               fixture pins)
+#   1dcb:d7d5  1dcb:d949  (attribution UNKNOWN: sr2-data-map's 1dcb function
+#               list stops at FUN_1dcb_c342, so these two sites are past the
+#               mapped range. Counting them as one or two distinct callers
+#               is what makes the data map's "7 callers" 7.)
+#
+# ALL SIX WORDS ARE IN BOTH `in` AND `out`. For the four the routine writes,
+# the prior value is what proves the write happened rather than the value
+# merely already being right — a port whose "install the road clip" is a
+# no-op passes any fixture that only seeds zeros. For `7e10` / `7e1a` the
+# prior value is the whole point: they are the negative result, the evidence
+
 # Declared 2026-08-08 for screen_roll. The roll pair and its pivot: the four
 # DGROUP words FUN_1dcb_0379 reads. `docs/sr2-data-map.md` carries them as
 # provisional (`p_screen_roll_shared9_rw1` = a540, `_shared10_rw1` = a7a8,
@@ -1794,3 +1869,16 @@ out = ["roll_x", "roll_y"]
 rust_const = "SCREEN_ROLL_VECTORS"
 rust_elem = "i16"          # every column is a Q8 sine or a screen coordinate
 rust_vis = "pub(super)"    # lands beside the other mode-8 tables
+
+# that a five-store routine stores five times and not six.
+[fn.set_road_clip]
+addr = "1dcb:36f0"
+call = "far-cdecl"
+generator = "generators/set_road_clip.py"
+in = ["7e10", "clip_x0", "clip_y0", "clip_y1", "clip_x1", "7e1a"]
+out = ["7e10", "clip_x0", "clip_y0", "clip_y1", "clip_x1", "7e1a"]
+
+[fn.set_road_clip.emit]
+rust_const = "SET_ROAD_CLIP_VECTORS"
+rust_elem = "i32"
+rust_vis = "pub(super)"
