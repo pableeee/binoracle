@@ -240,6 +240,39 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
             out.append(f"| … and {len(todo_all) - 30} more | | | | | |")
         out.append("")
 
+        # The rung-1 twin of the list above. It exists because the two rungs
+        # are different *kinds* of work and get confused: rung 2 -> 3 is
+        # proving that shipping code is right, rung 1 -> 2 is writing code
+        # that does not exist yet. A project that only ever sees the oracle
+        # list reads its own backlog as "verification pending" when most of it
+        # is unbuilt.
+        #
+        # Same ordering, for the same reason: a routine seven others call is
+        # a routine seven others are waiting on, and porting a leaf first
+        # means porting it again once its caller arrives and disagrees.
+        front = sorted(
+            (f for f in fns.values()
+             if f.bucket in buckets_here and not f.ported),
+            key=lambda f: (-len(f.callers), -f.insns))
+        out += ["**The porting front** — named but not ported, most "
+                "depended-upon first.",
+                "Understood already, so the binary is not the obstacle: this "
+                "is code",
+                "the port does not have yet. Contrast the list above, which "
+                "is code",
+                "it does have and cannot prove.", "",
+                "| Function | Bucket | Callers | Insns | Reads | Writes |",
+                "|---|---|---|---|---|---|"]
+        for fn in front[:30]:
+            out.append(f"| `{fn.label}` | {fn.bucket} | {len(fn.callers)} | "
+                       f"{fn.insns} | {len(fn.reads)} | {len(fn.writes)} |")
+        if not front:
+            out.append("| — | — | — | — | — | the port surface is fully "
+                       "ported |")
+        elif len(front) > 30:
+            out.append(f"| … and {len(front) - 30} more | | | | | |")
+        out.append("")
+
     # --- functions ---------------------------------------------------------
     out += ["## Functions", "",
             "| Name | Address | Chunk | Bucket | Rung | Insns | Reads | Writes |",
