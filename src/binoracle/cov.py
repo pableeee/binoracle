@@ -158,6 +158,86 @@ def _decoder(target):
     return md
 
 
+#: How far back to look for the bound that guards a jump table. Borland emits
+#: the compare, the conditional and the scale within a handful of
+#: instructions; a wider window starts picking up unrelated compares.
+_TABLE_LOOKBACK = 8
+#: Refuse anything larger. A plausible switch has tens of arms, not hundreds,
+#: and a bad bound read as a size is how a resolver walks off into data.
+_TABLE_MAX = 256
+
+
+def jump_table_targets(target, fn, ins, recent) -> tuple[list[int], str]:
+    """Resolve `jmp word ptr cs:[reg + disp]` — the Borland switch (G10).
+
+    Returns the targets and a one-line account of how they were obtained, or
+    `([], reason)` when the shape is not recognised. The account is returned
+    rather than logged because a resolver that adds call-graph edges silently
+    is a resolver nobody can check.
+
+    The shape, from SR2's gas station at `3925:26f2`:
+
+        cmp ax, 8                 <- the bound, inclusive (jbe)
+        jbe in_range
+        jmp default
+    in_range:
+        shl ax, 1                 <- word entries
+        xchg bx, ax
+        jmp word ptr cs:[bx + 0x2702]
+
+    Three things are required and each is checked structurally, from
+    capstone's operand list rather than the rendered text (B10): a `cs`
+    override, a base register, and a displacement. The bound comes from the
+    most recent `cmp reg, imm` in `recent`; the register is deliberately
+    **not** tracked through the `shl`/`xchg`, because tracking it badly is
+    worse than admitting the window is a heuristic. What keeps that honest is
+    the check on the far side: every target must decode inside the function's
+    own segment, and a table that yields even one that does not is rejected
+    whole rather than trusted in part.
+    """
+    from capstone.x86 import X86_OP_MEM, X86_REG_CS, X86_OP_IMM, X86_OP_REG
+
+    if len(ins.operands) != 1:
+        return [], "not a single-operand jump"
+    op = ins.operands[0]
+    if op.type != X86_OP_MEM:
+        return [], "indirect through a register, not a table"
+    if ins.reg_name(op.mem.segment) != "cs":
+        return [], "no cs override — the table is not in code"
+    if op.mem.base == 0 or op.mem.index != 0:
+        return [], "not a simple [base + disp] table"
+    disp = op.mem.disp
+    if disp <= 0:
+        return [], "non-positive displacement"
+
+    bound = None
+    for prev in recent[-_TABLE_LOOKBACK:][::-1]:
+        if prev.mnemonic == "cmp" and len(prev.operands) == 2 \
+                and prev.operands[0].type == X86_OP_REG \
+                and prev.operands[1].type == X86_OP_IMM:
+            bound = prev.operands[1].imm
+            break
+    if bound is None:
+        return [], f"no `cmp reg, imm` within {_TABLE_LOOKBACK} instructions"
+    count = bound + 1          # the guard is `jbe`, so the bound is inclusive
+    if not 1 <= count <= _TABLE_MAX:
+        return [], f"implausible entry count {count}"
+
+    base = target.real_seg(fn.gseg) * 16
+    raw = bytes(target.lm[base + disp: base + disp + count * 2])
+    if len(raw) < count * 2:
+        return [], "table runs off the end of the image"
+    targets = [int.from_bytes(raw[i * 2:i * 2 + 2], "little") for i in range(count)]
+
+    md = _decoder(target)
+    for t in targets:
+        if not list(md.disasm(bytes(target.lm[base + t: base + t + 16]), t, count=1)):
+            return [], (f"entry {t:#06x} does not decode — refusing the whole "
+                        f"table rather than part of it")
+    return targets, (f"{count} entries at {disp:#06x}, bound `cmp reg, "
+                     f"{bound}`")
+
+
 def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
         dict[int, Block], list[tuple[int, str]], dict[int, str]]:
     """Worklist disassembly from `fn`'s entry: basic blocks, unresolved
@@ -179,6 +259,8 @@ def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
     unresolved: list[tuple[int, str]] = []
     ends: set[int] = set()                        # offsets whose block terminates
 
+    resolved: list[tuple[int, str]] = []
+    decoded_ins: dict = {}         # off -> capstone insn, for table lookback
     worklist = [fn.off]
     while worklist:
         off = worklist.pop()
@@ -193,6 +275,7 @@ def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
                 ends.add(off)
                 break
             ins = decoded[0]
+            decoded_ins[off] = ins
             text = f"{ins.mnemonic} {ins.op_str}".strip()
             insns[off] = (ins.size, ins.mnemonic, text)
             nxt = off + ins.size
@@ -222,7 +305,17 @@ def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
                     edges.append((off, tgt, ins.mnemonic))
                     worklist.append(tgt)
                 else:
-                    unresolved.append((off, text))
+                    before = [decoded_ins[o] for o in sorted(decoded_ins)
+                              if o < off]
+                    tgts, why = jump_table_targets(target, fn, ins, before)
+                    if tgts:
+                        for t in tgts:
+                            leaders.add(t)
+                            edges.append((off, t, ins.mnemonic))
+                            worklist.append(t)
+                        resolved.append((off, f"{text} -> {why}"))
+                    else:
+                        unresolved.append((off, f"{text} ({why})"))
                 if ins.mnemonic in _UNCONDITIONAL:
                     ends.add(off)
                     break

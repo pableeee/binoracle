@@ -401,6 +401,30 @@ dropped silently. Nothing is known to have been lost that way — which is not
 the same as nothing having been. The drop reason now names which half fired.
 The wording is a mitigation; following the tables is the fix.
 
+**Closed for the `cs`-relative Borland switch, 2026-08-08.** `cov.discover`
+now resolves `jmp word ptr cs:[reg + disp]`: it reads the bound from the
+nearest preceding `cmp reg, imm` *by address* — the compare sits in the block
+above the scale, so a per-block window misses it, which is how the first
+version failed — and reads `bound + 1` words from the code segment.
+
+Three things keep it from inventing edges. The shape is checked from
+capstone's operand list rather than the rendered text (B10): a `cs` override,
+a base register, no index, a positive displacement. Entry counts outside
+`1..=256` are refused. And **every** target must decode, with a table that
+yields even one that does not rejected whole rather than trusted in part.
+Where it resolves, it says how many entries and what the bound was; where it
+declines, it says which check failed, so a reader can tell a missing feature
+from a wrong answer.
+
+What it bought immediately: `gas_station_screen` (`3925:2104`) went from 10
+blocks and 247 instructions to **82 and 527** — the pump arm, which
+`sr2pc/docs/needs-you.md` had recorded as unreadable, including the fuel add
+at `3925:23e4` and the bankroll arithmetic behind it.
+
+Still open: register-indirect jumps with no table (`jmp bx`), tables reached
+through `ds` rather than `cs`, and the caller lists themselves, which are
+built by `atlas.discover` and not by this walk.
+
 ### G6 — No interrupt or syscall handling
 
 Documented at `backends/unicorn16.py`. A swept function that issues `INT 21h`
