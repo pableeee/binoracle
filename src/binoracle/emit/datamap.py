@@ -238,7 +238,15 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
             out.append("| — | — | — | — | — | every ported function has an oracle |")
         elif len(todo_all) > 30:
             out.append(f"| … and {len(todo_all) - 30} more | | | | | |")
-        out.append("")
+        out += ["", "*Caller counts are **direct** callers the discovery walk "
+                "reached. A routine",
+                "called only from behind an unresolved jump table reads as "
+                "zero — see G10 in",
+                "binoracle's `docs/gaps.md`. Read a zero as \"no direct caller "
+                "found\", never as",
+                "\"dead\", and treat this ordering as a heuristic computed from "
+                "an undercount.*", ""]
+
 
         # The rung-1 twin of the list above. It exists because the two rungs
         # are different *kinds* of work and get confused: rung 2 -> 3 is
@@ -271,7 +279,15 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
                        "ported |")
         elif len(front) > 30:
             out.append(f"| … and {len(front) - 30} more | | | | | |")
-        out.append("")
+        out += ["", "*Caller counts are **direct** callers the discovery walk "
+                "reached. A routine",
+                "called only from behind an unresolved jump table reads as "
+                "zero — see G10 in",
+                "binoracle's `docs/gaps.md`. Read a zero as \"no direct caller "
+                "found\", never as",
+                "\"dead\", and treat this ordering as a heuristic computed from "
+                "an undercount.*", ""]
+
 
         # --- the porting front, grouped ------------------------------------
         # A rung-1 count is not a count of jobs. 219 functions in this image

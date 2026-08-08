@@ -436,6 +436,15 @@ def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, s
       Both halves are required — a real function *can* start inside another's
       byte range (SR2 has jump islands and shared epilogues), so overlap alone
       is not evidence; overlap with no caller is.
+
+      **And that second half rests on a count G10 says can be short.** A
+      caller list only holds the calls the worklist reached, so a routine
+      called solely from behind an unresolved jump table reads as having none.
+      Such a routine, if it also happens to start inside another's span, is
+      dropped here — silently, and it was a real function. Nothing is known to
+      have been lost this way, which is not the same as nothing having been:
+      the drop reason now says which half fired so a reader can weigh it, and
+      closing G10 is what removes the risk rather than the wording.
     * **The same bytes under a different segment.** SR2's `1001:fff0` is
       `1dcb:2350`, 0xce into `narrows`, reached through a different segment
       register. Both disassemble to the same 44 instructions.
@@ -461,7 +470,9 @@ def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, s
         if inside is not None and not fn.callers:
             dropped.append((fn.key, f"entry lies inside "
                                     f"FUN_{inside[0] + 0x1000:04x}_{inside[1]:04x} "
-                                    f"and nothing calls it"))
+                                    f"and no *direct* caller was found (G10: a "
+                                    f"caller behind an unresolved jump table "
+                                    f"would not be counted)"))
             continue
         claimed[lin] = fn.key
         spans.append((fn.lo, fn.hi, fn.key))

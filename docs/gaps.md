@@ -384,11 +384,22 @@ computed from an undercount. Nothing was mis-triaged — every verdict came from
 listing — but the *order* was wrong wherever a function's callers hide behind a
 table, and a batch that had stopped early would have stopped in the wrong place.
 
-Closing this means either following resolved indirect targets when building the
-graph (the resolver already exists for indirect *calls*; jump tables are the
-missing half) or, at minimum, marking a zero-caller count as "no direct caller
-found" wherever it is printed. The second is cheap and honest and should not
-wait for the first.
+Closing this means following resolved indirect targets when building the graph
+— the resolver already exists for indirect *calls*; jump tables are the missing
+half.
+
+**Half done, 2026-08-08.** The cheap half is in: both caller-ordered tables in
+`binoracle map` now carry a note saying the count is *direct* callers only and
+that a zero means "no direct caller found", never "dead".
+
+Doing it also surfaced a sharper edge than the ordering. `_drop_non_functions`
+does not merely *report* a zero-caller count, it **acts** on one: a discovered
+address that starts inside another function's span and has no caller is
+removed from the atlas entirely. A real routine reached only through a jump
+table, which also happens to begin inside another's byte range, would be
+dropped silently. Nothing is known to have been lost that way — which is not
+the same as nothing having been. The drop reason now names which half fired.
+The wording is a mitigation; following the tables is the fix.
 
 ### G6 — No interrupt or syscall handling
 
