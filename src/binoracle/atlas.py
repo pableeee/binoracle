@@ -102,6 +102,15 @@ class Function:
     #: Direct memory operands carrying a segment override we cannot resolve
     #: (`es:`, `ss:`). Counted, never named — see `discover`.
     foreign_slots: int = 0
+    #: Jump tables this function's walk resolved: `(off, account)`.
+    jump_tables: list = field(default_factory=list)
+    #: Indirect jumps the walk did *not* follow: `(off, text, reason)`.
+    #:
+    #: The blocks behind these are missing from everything computed here —
+    #: the instruction count, the claimed bytes, and the caller list of
+    #: whatever they call. Kept per function rather than summed so the report
+    #: can say *where* the walk stopped, not only how often (B8, G10).
+    jump_declines: list = field(default_factory=list)
     bucket: str = "unclassified"
 
     @property
@@ -423,9 +432,22 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                         # no longer inside anything.
                         from . import cov as _cov
                         before = [seen_ins[o] for o in sorted(seen_ins) if o < off]
-                        tgts, _why = _cov.jump_table_targets(
+                        tgts, why = _cov.jump_table_targets(
                             target, seg + 0x1000, ins, before)
                         local.extend(tgts)
+                        # Record either way. A resolver that only reports its
+                        # successes lets a declined table read as "there was
+                        # nothing there", which is how G10 stayed invisible.
+                        text = f"{mnemonic} {ins.op_str}".strip()
+                        # Keyed by offset: a function can be walked more than
+                        # once across rounds, and the same site counted twice
+                        # would inflate the shortfall the report exists to
+                        # state accurately.
+                        if tgts:
+                            if off not in {o for o, _ in fn.jump_tables}:
+                                fn.jump_tables.append((off, why))
+                        elif off not in {o for o, _, _ in fn.jump_declines}:
+                            fn.jump_declines.append((off, text, why))
                     if mnemonic in ("jmp", "ljmp"):
                         break
                     off += ins.size

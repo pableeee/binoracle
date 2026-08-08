@@ -502,6 +502,29 @@ reported a coverage gain and a caller-list fix and never spot-checked a single
 resolved table against the listing — the numbers moved the way the work was
 supposed to move them, which is precisely when nobody looks.
 
+### The declines are now in the document — 2026-08-08
+
+`binoracle map` grew two summary rows and a **"Where the walk stopped"**
+section listing every indirect jump the resolver declined, with the function,
+the address, the instruction and the reason. Counting was not enough: a
+caller list that is short and a caller list that is complete render
+identically, which is the whole reason this gap survived as long as it did.
+Fifteen sites in SR2, and the reason column separates "this resolver does not
+handle `jmp dx`" from "this resolver refused something that is not a table".
+
+**And the listing immediately shows the next bug.** Several declines read
+*"8 of 17 entries land more than 0x1000 from the table"* — 8 far, 9 near. A
+table of pure noise scatters entirely; one where two thirds of the entries
+cluster next to the jump and the rest do not is a **real table with a wrong
+bound**. `1001:50e7` is 8 far of 23, `1001:bd4c` 8 of 17, `3c57:2bde` 4 of 13.
+
+So `_TABLE_LOOKBACK`'s "nearest `cmp reg, imm` within 8 instructions" is
+picking up a compare that guards something else, and the fix is to require
+the compare be followed by the conditional that actually jumps around the
+table (`jbe`/`ja`) rather than taking the nearest one by address. Refusing
+these whole is right until then — a half-read table is worse than none —
+but they are recoverable, and the count says roughly how much: seven sites.
+
 ### The first attempt, and why it looked like progress
 
 `atlas.discover` builds the call graph with its own walk, so the obvious next

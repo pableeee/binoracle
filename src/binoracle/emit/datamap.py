@@ -61,8 +61,20 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
         f"| Operands under a segment override (segment unresolved) | "
         f"{sum(f.foreign_slots for f in fns.values())} in "
         f"{sum(1 for f in fns.values() if f.foreign_slots)} functions |",
+        f"| Jump tables followed | "
+        f"{sum(len(f.jump_tables) for f in fns.values())} |",
+        f"| Indirect jumps **not** followed | "
+        f"{sum(len(f.jump_declines) for f in fns.values())} in "
+        f"{sum(1 for f in fns.values() if f.jump_declines)} functions |",
         "",
-        "The last row is a blind spot, stated rather than hidden. A direct",
+        "The last two rows are the same blind spot from both sides, and they",
+        "are the reason a caller count here can be an undercount (G10). Every",
+        "block behind an unfollowed indirect jump is missing from the",
+        "instruction counts, the claimed bytes and the caller lists below —",
+        "so a zero in the callers column means *no direct caller found*, never",
+        "\"dead\". The sites are listed at the foot of this document.",
+        "",
+        "The override row is a blind spot, stated rather than hidden. A direct",
         "operand's displacement is an offset; which segment it indexes is the",
         "segment register, and `es:[0x4e6a]` is not DGROUP's `0x4e6a`.",
         "Resolving those needs to know what was loaded into ES, which this",
@@ -352,4 +364,46 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
                    f"{fn.rung}·{fn.rung_name} | {fn.insns} | "
                    f"{len(fn.reads)} | {len(fn.writes)} |")
     out.append("")
+
+    # --- where the walk stopped -------------------------------------------
+    #
+    # B8: an instrument that cannot see something says so, with enough detail
+    # to act on. Every entry here is a hole in every number above it.
+    declines = [(fn, off, text, why)
+                for fn in sorted(fns.values(), key=lambda f: (f.seg, f.off))
+                for off, text, why in fn.jump_declines]
+    if declines:
+        out += [
+            "## Where the walk stopped", "",
+            f"{len(declines)} indirect jump(s) the resolver declined to "
+            "follow. Each one hides an unknown number of basic blocks from "
+            "the instruction counts, the claimed-bytes figure and the caller",
+            "lists above — which is why those are floors and not measurements. "
+            "The reason is given so a missing feature can be told apart from a "
+            "wrong answer: *\"indirect through a register\"* is a shape this",
+            "resolver does not handle at all, while *\"code bytes read as "
+            "offsets\"* is it refusing something that is not a table.",
+            "",
+            "| In | At | Instruction | Why not followed |",
+            "|---|---|---|---|",
+        ]
+        for fn, off, text, why in declines:
+            out.append(f"| `{fn.label}` | `{fn.seg + 0x1000:04x}:{off:04x}` | "
+                       f"`{text}` | {why} |")
+        out.append("")
+
+    tables = [(fn, off, why)
+              for fn in sorted(fns.values(), key=lambda f: (f.seg, f.off))
+              for off, why in fn.jump_tables]
+    if tables:
+        out += [
+            f"And {len(tables)} it did follow, listed so the additions to the "
+            "graph are as checkable as the omissions:", "",
+            "| In | At | Table |", "|---|---|---|",
+        ]
+        for fn, off, why in tables:
+            out.append(f"| `{fn.label}` | `{fn.seg + 0x1000:04x}:{off:04x}` | "
+                       f"{why} |")
+        out.append("")
+
     return "\n".join(out)

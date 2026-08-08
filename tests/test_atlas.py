@@ -300,3 +300,41 @@ def test_a_segment_override_is_not_a_dgroup_global(built):
     text = datamap.render(built)
     assert "Operands under a segment override" in text
     assert "blind spot, stated rather than hidden" in text
+
+
+# --- where the walk stopped (G10 / B8) --------------------------------------
+
+def test_a_clean_walk_says_nothing_about_stopping(built):
+    """No section when there is nothing to report — the absence is the signal."""
+    text = datamap.render(built)
+    assert "Where the walk stopped" not in text
+    assert "| Indirect jumps **not** followed | 0 in 0 functions |" in text
+
+
+def test_the_map_names_every_jump_it_could_not_follow(built):
+    """A declined jump is a hole in every number above it, so it is listed.
+
+    Counting them is not enough: G10 was invisible for as long as it was
+    because a caller list that is short and a caller list that is complete
+    render identically. The address, the instruction and the reason are what
+    let a reader tell "this resolver does not handle that shape" from "this
+    resolver refused something that is not a table".
+    """
+    built.functions[CALLER].jump_declines.append(
+        (0x2A, "jmp dx", "indirect through a register, not a table"))
+    text = datamap.render(built)
+
+    assert "## Where the walk stopped" in text
+    assert "1 indirect jump(s) the resolver declined" in text
+    assert "| Indirect jumps **not** followed | 1 in 1 functions |" in text
+    row = "| `caller` | `1000:002a` | `jmp dx` | indirect through a register"
+    assert row in text, text[text.index("## Where the walk stopped"):][:600]
+    assert "no direct caller found" in text
+
+
+def test_followed_tables_are_listed_too(built):
+    """Additions to the graph are as checkable as the omissions."""
+    built.functions[CALLER].jump_tables.append((0x2A, "9 entries at 0x2702"))
+    text = datamap.render(built)
+    assert "| Jump tables followed | 1 |" in text
+    assert "| `caller` | `1000:002a` | 9 entries at 0x2702 |" in text
