@@ -1226,11 +1226,57 @@ bucket = "renderer"
 "2a21:629a" = "simulation" # resource id -> archive-relative index
 "2a21:62c4" = "simulation" # which of the three archives an id lives in, and its header
 "2a21:6432" = "simulation" # reads the LIB directory: N x 0x1c bytes -> 0x22-byte records
-"2a21:652a" = "simulation" # reads one LIB record: 0xBC sentinels, dictionary-RLE inflate
+# 2a21:652a moved to `platform` below — see the note there.
 "2a21:6b50" = "simulation" # thin wrappers over 652a
 "2a21:6b80" = "simulation"
 "2a21:711c" = "simulation" # reads the 0x17-byte record table counted at DS:0x9ae0
 "2a21:71cc" = "simulation" # writes it back
+
+# --- from the rung-0 naming pass: bucket corrections the segment default
+# --- got wrong. Each is a judgement about what the routine *does*, made
+# --- against its disassembly, and each moves it into or out of the ported
+# --- denominator. Recorded with the name that justified the move.
+# ad_column_list
+"1001:0ac8" = "renderer"
+# save_game_screen
+"1001:5d82" = "platform"
+# car_condition_report
+"1001:72f2" = "renderer"
+# draw_car_with_caption
+"1001:953c" = "renderer"
+# car_encounter_scene
+"1001:a9fc" = "renderer"
+# crash_sequence
+"1001:af0a" = "renderer"
+# list_dialog_loop
+"2a21:4ebc" = "renderer"
+# run_editable_list_dialog
+"2a21:565c" = "renderer"
+# ensure_resident. DISAGREEMENT, resolved on evidence: the disposition sweep
+# called this "reads one LIB record: 0xBC sentinels, dictionary-RLE inflate"
+# and filed it `simulation`. The naming pass read the disassembly with the
+# load_lib_sprite work in hand and found it returns early at 2a21:6557 when the
+# record's +0x1e far pointer is already non-null, and otherwise goes to DISK —
+# it is the residency check in front of the loader, not the decoder. Disk I/O
+# is platform. The earlier call was made from the caller's shape rather than
+# from the routine.
+"2a21:652a" = "platform"
+# build_step_run_list
+"2a21:a11e" = "simulation"
+# stretch_framed_backdrop
+"3925:0522" = "renderer"
+# remap_two_indices_planar
+"3925:0812" = "renderer"
+# build_drivein_panels
+"3925:0a0c" = "renderer"
+# draw_final_standings
+"3925:14b6" = "renderer"
+# end_sequence_player
+"3925:27da" = "renderer"
+# shop_entry_car_animation
+"3925:2b26" = "renderer"
+# draw_shop_fitted_parts
+"3925:2e60" = "renderer"
 
 # --- unclassified: recorded as a gap rather than guessed --------------------
 # 4806 is the one that matters — 104 instructions, called by draw_ui_element
