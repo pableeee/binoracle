@@ -290,6 +290,37 @@ maps a heap.
 numbers demand it — by dirty pages via the existing `UC_HOOK_MEM_WRITE` path.
 Measure before building that.
 
+### G9 — The atlas records addresses that are not functions
+
+Two of SR2's 845 discovered "functions" are artefacts of the discovery walk,
+and they cannot leave rung 0 because there is nothing to name:
+
+* `FUN_1001_3f38` — disassembling here lands mid-instruction and resyncs into
+  `alloc_part_node` at `1001:3f28`. A segment-wide near-call scan finds **zero**
+  callers, where every real routine in the same sweep found at least one. It is
+  five bytes of another instruction's tail.
+* `FUN_1001_fff0` — the address aliases into another segment. The bytes are
+  `1dcb:2350`, 0xce into `narrows`, and disassembling both yields the same 44
+  instructions. The same code reached through a different segment register.
+
+Both are recorded in sr2pc's symbol registry as non-routines, which is honest
+but does not help: the registry's name scrape requires a backticked
+`snake_case` name, so "not a routine" is correctly not a name, and the two sit
+at rung 0 permanently. A ladder that cannot reach zero because two of its
+entries are not functions is measuring the tool, not the binary.
+
+**Closure criterion.** `discover` drops a candidate when *either* holds, and
+counts what it dropped rather than silently shrinking the denominator (B8):
+its entry point lies strictly inside an already-discovered function's extent
+and it has no callers; or its linear address is already claimed by a function
+in a different segment. Neither test is expensive — the extents and the
+claimed-byte intervals are computed already, for the byte accounting.
+
+Related and already closed: the six phantom functions at offsets past 0xFFFF,
+where capstone's unwrapped near-call target produced a duplicate of a real
+routine at `imm & 0xFFFF`. Same family — the discovery walk trusting an
+address it should have checked — and the fix there was three characters.
+
 ### G6 — No interrupt or syscall handling
 
 Documented at `backends/unicorn16.py`. A swept function that issues `INT 21h`

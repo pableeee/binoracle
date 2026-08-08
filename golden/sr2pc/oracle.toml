@@ -1223,12 +1223,12 @@ bucket = "renderer"
 "2a21:1e50" = "simulation" # confirm_and_charge — yes/no, then credit_bankroll(-fee)
 "2a21:43dc" = "simulation" # hit_test_element — cursor (x,y) -> region id off the b87c list
 "2a21:4cf4" = "simulation"
-"2a21:629a" = "simulation" # resource id -> archive-relative index
+# 2a21:629a moved to `platform` below — see the note there.
 # 2a21:62c4 moved to `platform` below — see the note there.
 "2a21:6432" = "simulation" # reads the LIB directory: N x 0x1c bytes -> 0x22-byte records
 # 2a21:652a moved to `platform` below — see the note there.
-"2a21:6b50" = "simulation" # thin wrappers over 652a
-"2a21:6b80" = "simulation"
+# 2a21:6b50 moved to `platform` below — see the note there.
+# 2a21:6b80 moved to `platform` below — see the note there.
 # 2a21:711c moved to `platform` below — see the note there.
 # 2a21:71cc moved to `platform` below — see the note there.
 
@@ -1390,6 +1390,118 @@ bucket = "renderer"
 "2a21:711c" = "platform"
 # save_hall_of_fame — was `simulation`
 "2a21:71cc" = "platform"
+
+# --- third rung-0 naming pass: the last bucket corrections ------------
+# 51 more from reading routines the segment default had wrong. The small
+# routines split differently from the large ones: several of 2a21's are
+# string formatting or archive bookkeeping rather than drawing, and two of
+# 1dcb's are planar-memory address arithmetic — an artefact of the 1990
+# target that a native port never reproduces, so `platform` rather than
+# the segment's `renderer`.
+# set_cga_palette
+"1000:035e" = "renderer"
+# min_word_over_id_list
+"1000:0ea4" = "simulation"
+# invalidate_hotspot_hit_cache
+"1000:1718" = "renderer"
+# drive_timer_isr
+"1000:2632" = "simulation"
+# hof_score_beats_entry
+"1000:35f8" = "simulation"
+# bios_set_cursor_pos
+"1001:0090" = "platform"
+# bios_display_is_vga
+"1001:02ee" = "platform"
+# bios_set_video_mode
+"1001:0330" = "platform"
+# commit_video_mode
+"1001:0628" = "platform"
+# noop_far_stub
+"1001:07ae" = "unclear"
+# ad_column_open
+"1001:0a68" = "renderer"
+# ad_column_close
+"1001:0e74" = "renderer"
+# get_data_segment
+"1001:399e" = "runtime"
+# name_is_blank
+"1001:5494" = "runtime"
+# trim_trailing_spaces
+"1001:54ba" = "runtime"
+# write_part_list
+"1001:55b0" = "platform"
+# deactivate_car_hotspots
+"1001:6796" = "renderer"
+# poll_abort_request
+"1001:8c2c" = "platform"
+# strip_last_word
+"1001:9506" = "runtime"
+# blit_encounter_strip
+"1001:a4aa" = "renderer"
+# load_and_blit_encounter_strip
+"1001:a4ea" = "renderer"
+# patch_amount_after_dollar
+"1001:b538" = "runtime"
+# not a function
+"1001:fff0" = "renderer"
+# pixel_addr_mask
+"1dcb:054a" = "platform"
+# cross_street_turn_sweep
+"1dcb:7da2" = "simulation"
+# calendar_interlude
+"2a21:0fe8" = "runtime"
+# wait_tick_deadline
+"2a21:1924" = "platform"
+# confirm_with_text
+"2a21:2018" = "runtime"
+# format_wear_string
+"2a21:4e0c" = "runtime"
+# free_cached_record
+"2a21:67e8" = "platform"
+# record_dimensions
+"2a21:6ac6" = "platform"
+# clip_box_to_rect
+"2a21:9ccc" = "simulation"
+# step_slide_actor
+"2a21:a4bc" = "simulation"
+# mem_copy_far
+"2a21:af7a" = "runtime"
+# clear_gas_hotspots
+"3925:1ab8" = "runtime"
+# enable_gas_hotspot
+"3925:1ad2" = "runtime"
+# place_gas_hotspot
+"3925:1af0" = "runtime"
+# blit_pump_column_slice
+"3925:1cae" = "renderer"
+# sound_event_load
+"3925:33d8" = "platform"
+# suspend_or_resume_music
+"3925:3416" = "platform"
+# set_sound_scratch_b870
+"3925:3460" = "platform"
+# set_voice_word_and_scratch
+"3925:346c" = "platform"
+# set_sound_event_field8
+"3925:348a" = "platform"
+# set_sound_event_fields_2_and_6
+"3925:349a" = "platform"
+# set_active_voice_word
+"3925:34b4" = "platform"
+# near_heap_alloc_split_tail
+"43f8:202d" = "platform"
+# near_heap_grow
+"43f8:2065" = "platform"
+# near_heap_grow_misaligned_alias
+"43f8:2079" = "platform"
+
+# DISAGREEMENTS with an earlier pass, resolved on the later reading:
+# resource_id_to_record_index — was `simulation`
+"2a21:629a" = "platform"
+# preload_record_list — was `simulation`
+"2a21:6b50" = "platform"
+# load_record_list — was `simulation`
+"2a21:6b80" = "platform"
 
 # --- unclassified: recorded as a gap rather than guessed --------------------
 # 4806 is the one that matters — 104 instructions, called by draw_ui_element
