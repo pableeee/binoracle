@@ -1224,13 +1224,13 @@ bucket = "renderer"
 "2a21:43dc" = "simulation" # hit_test_element — cursor (x,y) -> region id off the b87c list
 "2a21:4cf4" = "simulation"
 "2a21:629a" = "simulation" # resource id -> archive-relative index
-"2a21:62c4" = "simulation" # which of the three archives an id lives in, and its header
+# 2a21:62c4 moved to `platform` below — see the note there.
 "2a21:6432" = "simulation" # reads the LIB directory: N x 0x1c bytes -> 0x22-byte records
 # 2a21:652a moved to `platform` below — see the note there.
 "2a21:6b50" = "simulation" # thin wrappers over 652a
 "2a21:6b80" = "simulation"
-"2a21:711c" = "simulation" # reads the 0x17-byte record table counted at DS:0x9ae0
-"2a21:71cc" = "simulation" # writes it back
+# 2a21:711c moved to `platform` below — see the note there.
+# 2a21:71cc moved to `platform` below — see the note there.
 
 # --- from the rung-0 naming pass: bucket corrections the segment default
 # --- got wrong. Each is a judgement about what the routine *does*, made
@@ -1277,6 +1277,119 @@ bucket = "renderer"
 "3925:2b26" = "renderer"
 # draw_shop_fitted_parts
 "3925:2e60" = "renderer"
+
+# --- second rung-0 naming pass: bucket corrections ---------------------
+# 47 more from reading the routines. The pattern that recurs: the earlier
+# disposition sweep filed several of these from the shape of their caller,
+# and reading the routine itself moved them. Where the two passes disagree
+# the disagreement is written down rather than resolved by whoever edited
+# last — a duplicate key breaks the TOML, which is the good kind of failure.
+# alloc_bitmap_far
+"1000:3a52" = "renderer"
+# wrap_bitmap_header
+"1000:3b80" = "renderer"
+# draw_game_date
+"1000:66be" = "renderer"
+# video_options_menu
+"1001:00c0" = "platform"
+# sound_options_menu
+"1001:01ea" = "platform"
+# detect_display_adapter
+"1001:037c" = "platform"
+# game_boot
+"1001:3cc4" = "runtime"
+# new_game_name_entry
+"1001:550e" = "renderer"
+# enumerate_save_slots
+"1001:58b2" = "platform"
+# place_car_hotspots
+"1001:67b8" = "renderer"
+# layout_encounter_car_element
+"1001:a270" = "renderer"
+# paint_cruise_encounter_screen
+"1001:a588" = "renderer"
+# draw_text_clipped_to_width
+"1001:ad36" = "renderer"
+# police_ticket_panel
+"1001:adc0" = "renderer"
+# patch_decimal_into_message
+"1001:b2ea" = "runtime"
+# speedometer_needle_endpoints
+"2a21:015c" = "simulation"
+# tachometer_needle_endpoints
+"2a21:038e" = "simulation"
+# draw_target_mode_switch
+"2a21:1048" = "platform"
+# part_slot_icon_anchor
+"2a21:33fe" = "simulation"
+# layout_part_hotspots
+"2a21:3d10" = "simulation"
+# ui_element_bounds
+"2a21:4284" = "simulation"
+# sort_ui_records_and_bind_keys
+"2a21:4d7c" = "simulation"
+# run_text_entry_field
+"2a21:5fb8" = "simulation"
+# run_numeric_field
+"2a21:6056" = "simulation"
+# rect_intersect
+"2a21:9bec" = "simulation"
+# rect_subtract_axis
+"2a21:9f42" = "simulation"
+# lib_decompress_sprite
+"36b3:000c" = "runtime"
+# split_blit_at_occluder
+"3925:0c4c" = "renderer"
+# draw_heat_round_caption
+"3925:12f2" = "renderer"
+# draw_race_field_list
+"3925:13d0" = "renderer"
+# play_pump_start_animation
+"3925:1c10" = "renderer"
+# redraw_car_anchor_cell
+"3925:1d00" = "renderer"
+# draw_pump_counter
+"3925:1e08" = "renderer"
+# draw_shop_part_slot
+"3925:2ff8" = "renderer"
+# start_sound_sequence
+"3925:3322" = "platform"
+# lib_decode_planes_to_packed4
+"4210:005a" = "platform"
+# lib_decode_mask_to_packed4
+"4210:0120" = "platform"
+# resample_packed2_and_mask
+"4488:00bf" = "platform"
+# resample_packed4
+"4488:01f3" = "platform"
+# flush_input_and_reset_keys
+"1000:17fa" = "platform"
+# dos_critical_error_message
+"1000:192a" = "platform"
+# restore_key_bindings
+"1000:1bfa" = "runtime"
+# bind_hotspot_keys
+"1000:1c6c" = "runtime"
+# poll_input_with_timeout
+"1000:1d12" = "platform"
+# enter_drive_interrupts
+"1000:20b0" = "platform"
+# leave_drive_interrupts
+"1000:2186" = "platform"
+# poll_joystick
+"1000:31b6" = "platform"
+
+# DISAGREEMENTS with the disposition sweep, resolved on evidence. All three
+# were filed `simulation`; all three go to DOS for a file. `open_archive_for_record`
+# runs the multi-floppy swap prompt and multiplexes one handle across the
+# archives; the hall-of-fame pair reads and writes its own data file. Disk
+# I/O is platform whatever the caller looks like.
+# open_archive_for_record — was `simulation`
+"2a21:62c4" = "platform"
+# load_hall_of_fame — was `simulation`
+"2a21:711c" = "platform"
+# save_hall_of_fame — was `simulation`
+"2a21:71cc" = "platform"
 
 # --- unclassified: recorded as a gap rather than guessed --------------------
 # 4806 is the one that matters — 104 instructions, called by draw_ui_element
