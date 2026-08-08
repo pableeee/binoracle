@@ -195,3 +195,23 @@ def test_a_whole_table_is_refused_rather_than_the_good_part():
     image = _switch_image(0x0100, [0x0120, 0x0130, 0x0140, 0xE58B], 0x0100)
     got, _ = _resolve(image, 0x0100)
     assert got == [], "three good arms do not license a fourth"
+
+
+def test_a_frame_slot_jump_is_named_as_one_not_as_a_missing_table():
+    """`jmp word ptr [bp - 8]` is not a table anyone could follow.
+
+    SR2 has three, all in `draw_line`, and they were reported as "no cs
+    override — the table is not in code", which reads as a resolver gap. It
+    is a category error instead: the target is whatever the caller left in a
+    frame slot. G10 is about tables; this is not one, and saying so is what
+    lets the gap close.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+    # ff 66 f8  =  jmp word ptr [bp - 8]
+    ins = list(md.disasm(bytes([0xFF, 0x66, 0xF8]), 0))[0]
+    got, why = cov.jump_table_targets(_FakeTarget(bytes(0x100)), 0x1000, ins, [])
+    assert got == []
+    assert "frame slot [bp-0x8]" in why
+    assert "not a table" in why

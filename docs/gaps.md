@@ -357,7 +357,7 @@ One artefact in 471 port-surface functions, documented with its evidence, is
 where this stops. A rule invented to make it disappear would be the kind that
 deletes a real function later.
 
-### G10 — A caller list is only as complete as the discovery walk — 🟡 open
+### G10 — A caller list is only as complete as the discovery walk — ✅ closed for tables (2026-08-08)
 
 `Function.callers` counts the calls the worklist *reached*. It stops at an
 indirect branch, so every call site in a block behind a jump table is invisible,
@@ -446,8 +446,8 @@ Zero-caller functions rose from 97 to 121, which is not a regression: the
 population grew and the walk now reaches code it never saw. Those counts still
 mean "no direct caller found" and the printed note still says so.
 
-Still open: register-indirect jumps with no table (`jmp bx`), and tables
-reached through `ds` rather than `cs`.
+Still open at that point: register-indirect jumps with no table (`jmp bx`),
+and tables reached through `ds` rather than `cs`. Both are settled below.
 
 ### The 78% was partly invented — 2026-08-08
 
@@ -683,6 +683,37 @@ fails if a future emulator computes one correctly.
 
 ---
 
+### G10 closes on a census, not on a fix — 2026-08-08
+
+The two items left open above were "tables reached through `ds` rather than
+`cs`" and "register-indirect jumps with no table". Neither needed building,
+because with the declines now listed by name it is possible to just count
+them. Across SR2, nineteen indirect jumps:
+
+| shape | n | what it is |
+|---|---|---|
+| `jmp word ptr cs:[reg + disp]`, followed | 4 | resolved |
+| `jmp word ptr cs:[reg + disp]`, refused | 9 | 8 on the near/far split, 1 with no `cmp` in the window |
+| `jmp word ptr [bp - 8]` | 3 | **not a table** |
+| `jmp dx` | 4 | **not a table** |
+
+**There are no `ds`-relative jump tables in this image.** The three that
+looked like the case are `jmp word ptr [bp - 8]` in `draw_line` — a jump
+through a *frame slot*, whose target is whatever the caller put there. That
+is a category error, not a resolver gap, and the decline now says
+"a computed target, not a table" instead of "the table is not in code", which
+is what makes it countable rather than a permanent-looking hole.
+
+The four `jmp dx` are the two unrolled masked blits dispatching into their own
+ladders. Resolving them needs value tracking through a register, which is a
+different capability from reading a table, and it buys two functions' internal
+blocks rather than any caller edge — so it is not what this gap was about.
+
+So: for jump tables, the work is done. Nine refusals remain and each one names
+its reason in the map; seven of those are the near/far split whose cause is
+recorded above as **unresolved**, with the `cmp` bound and the `ja` default
+target disagreeing about the table's length.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**
@@ -714,6 +745,42 @@ done: sr2pc's ported count rose by three (the fourth is `platform`, outside
 the denominator). That is the opposite of the cherry-picked-denominator
 failure mode and the same lesson from the other end — a number that moves
 when only the measurement changed has to say so.
+
+### G12 — Nothing can advance time inside a sweep — 🔴 open
+
+Found 2026-08-08 by the agent that tried to sweep `show_message_and_wait`
+(`FUN_1000_3dc4` — the same 29 bytes as `show_message_box`, `FUN_1001_3db4`).
+It is worth reading as the model of a *proven* block rather than a reported
+difficulty: the agent removed the blocker its predecessor had recorded, then
+demonstrated that the remaining one is structural.
+
+The routine waits, and the wait has three exits, all closed under a sweep:
+
+* Keyboard `DS:0x3bd7` and mouse `DS:0x3b3e`/`0x3b3f` are drained by
+  `FUN_1000_1718`, called unconditionally by `draw_ui_element(6)` — by the
+  routine itself, one call before it waits. Measured: both latches come back
+  at zero.
+* The timeout wants `DS:0x1f66`/`0x1f68` to advance, and nothing does. Seeding
+  the deadline into the past does not help: `frame_dwell_delay` recomputes it
+  from the same tick, and the already-expired flag comes from that tick too.
+  Measured both ways — `ticks > 0` stalls at `1000:1e5c`, `ticks < 0` at
+  `1000:2002`.
+
+Everything around it already works: with resident LIB records for the frame
+ids, pool-2 heap state seeded and `DS:0xad24` set, the draw path reaches 21 of
+22 blocks and 189 of 196 instructions.
+
+**What would close it:** an asynchronous poke — write value V to a declared
+variable after N instructions — through `UC_HOOK_CODE`, which B8 already
+records as one of the hooks that does *not* corrupt x86-16 execution. That is
+precisely the timer ISR the DOS machine had, and it is the general shape, not
+a special case: any routine that spins on a counter something else advances is
+unsweepable without it, and a DOS game is full of them.
+
+Rejected on the way: patching a `retf` over `frame_dwell_delay`. It is reached
+by `push cs ; call`, so there is no vector slot to stub, and stubbing the
+dwell deletes the behaviour the routine is named for — a fixture that proves
+the wait works by removing the wait proves nothing.
 
 ### G-struct — A generator cannot ask the tool to lay out a structure — ✅ closed as unnecessary (2026-08-07)
 

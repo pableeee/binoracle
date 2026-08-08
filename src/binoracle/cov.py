@@ -215,7 +215,17 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
     if op.type != X86_OP_MEM:
         return [], "indirect through a register, not a table"
     if ins.reg_name(op.mem.segment) != "cs":
-        return [], "no cs override — the table is not in code"
+        # Distinguish the two things that land here, because one is a missing
+        # feature and the other is a category error. `jmp word ptr [bp - 8]`
+        # is a jump through a *frame slot* — whatever the caller left there —
+        # and no amount of table-following will resolve it; SR2's three are
+        # all of this kind. A base of bx/si/di with no override would be a
+        # genuine DGROUP table, which this resolver does not read.
+        base = ins.reg_name(op.mem.base) or ""
+        if base in ("bp", "sp"):
+            return [], (f"jump through the frame slot [{base}{op.mem.disp:+#x}] "
+                        f"— a computed target, not a table")
+        return [], "no cs override — any table would be in data, not code"
     if op.mem.base == 0 or op.mem.index != 0:
         return [], "not a simple [base + disp] table"
     # A 16-bit effective address is computed modulo 2^16, so a displacement's
