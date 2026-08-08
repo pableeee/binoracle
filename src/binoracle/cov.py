@@ -167,7 +167,7 @@ _TABLE_LOOKBACK = 8
 _TABLE_MAX = 256
 
 
-def jump_table_targets(target, fn, ins, recent) -> tuple[list[int], str]:
+def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
     """Resolve `jmp word ptr cs:[reg + disp]` — the Borland switch (G10).
 
     Returns the targets and a one-line account of how they were obtained, or
@@ -223,7 +223,7 @@ def jump_table_targets(target, fn, ins, recent) -> tuple[list[int], str]:
     if not 1 <= count <= _TABLE_MAX:
         return [], f"implausible entry count {count}"
 
-    base = target.real_seg(fn.gseg) * 16
+    base = target.real_seg(gseg) * 16
     raw = bytes(target.lm[base + disp: base + disp + count * 2])
     if len(raw) < count * 2:
         return [], "table runs off the end of the image"
@@ -307,7 +307,7 @@ def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
                 else:
                     before = [decoded_ins[o] for o in sorted(decoded_ins)
                               if o < off]
-                    tgts, why = jump_table_targets(target, fn, ins, before)
+                    tgts, why = jump_table_targets(target, fn.gseg, ins, before)
                     if tgts:
                         for t in tgts:
                             leaders.add(t)

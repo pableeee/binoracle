@@ -399,6 +399,15 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     if (ins.operands and ins.operands[0].type == X86_OP_IMM
                             and far_target(ins) is None):
                         local.append(ins.operands[0].imm & 0xFFFF)   # IP wraps
+                    # NOT followed here, deliberately — see G10 in
+                    # docs/gaps.md. `cov` follows Borland switches and this
+                    # walk must not, because this one also computes `fn.hi`:
+                    # a switch's arms sit anywhere in the segment, so
+                    # following them stretches the function's span across
+                    # every real routine in between, and `_drop_non_functions`
+                    # then removes them as "inside another function". Tried
+                    # 2026-08-08; it deleted 38 functions including
+                    # save_game_screen.
                     if mnemonic in ("jmp", "ljmp"):
                         break
                     off += ins.size

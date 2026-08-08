@@ -422,8 +422,32 @@ blocks and 247 instructions to **82 and 527** — the pump arm, which
 at `3925:23e4` and the bankroll arithmetic behind it.
 
 Still open: register-indirect jumps with no table (`jmp bx`), tables reached
-through `ds` rather than `cs`, and the caller lists themselves, which are
-built by `atlas.discover` and not by this walk.
+through `ds` rather than `cs`, and **the caller lists themselves**.
+
+### Why the caller lists are harder than they look — tried and reverted
+
+`atlas.discover` builds the call graph with its own walk, so the obvious next
+step was to give it the same resolver. It works, and it is wrong.
+
+`FUN_3925_1bba` — this gap's own worked example — did gain its real caller,
+`gas_station_screen`. But the same walk also computes `fn.hi`, the function's
+byte span, and **a switch's arms sit anywhere in the segment**. Following them
+stretches the span across every real routine lying between the arms, and
+`_drop_non_functions` then removes those as "inside another function with no
+caller". The atlas fell from 842 functions to 814, and among the 38 deleted
+were named, ported routines: `save_game_screen`, `part_fits_car`,
+`car_condition_report`, all "inside `FUN_1001_3f5a`".
+
+The rung ladder moved while it happened — rung 1 from 219 to 191 — which is
+exactly what real progress looks like from the outside. It was functions
+vanishing.
+
+So the fix is not in the walk. Either `fn.hi` must stop being the max over
+everything reached (a function's *extent* and its *reachable set* are
+different things, and only the second includes switch arms), or the "inside
+another function" test must survive non-contiguous spans. Both are real
+changes to what the atlas thinks a function is, and neither should be made
+while a progress figure is being read off the result.
 
 ### G6 — No interrupt or syscall handling
 
