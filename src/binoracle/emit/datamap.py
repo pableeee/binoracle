@@ -273,6 +273,59 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
             out.append(f"| … and {len(front) - 30} more | | | | | |")
         out.append("")
 
+        # --- the porting front, grouped ------------------------------------
+        # A rung-1 count is not a count of jobs. 219 functions in this image
+        # cluster into a couple of dozen screens, and most of those screens
+        # are *already ported* — the port has the garage hub and is missing
+        # eighteen things it does. Grouping says which, and turns "59% of the
+        # surface is unwritten" into a list someone can pick from.
+        #
+        # Greedy and disjoint: each function is charged to whichever caller
+        # pulls in the most rung-1 work, so the rows sum to the total and no
+        # screen's size is inflated by dependencies it shares. That makes a
+        # row a lower bound on its subsystem's cost, which is the safe
+        # direction for a number people plan against.
+        front_keys = {f.key for f in front}
+        pull: dict = {}
+        for f in front:
+            for c in f.callers:
+                pull.setdefault(c, set()).add(f.key)
+        claimed: set = set()
+        groups = []
+        for caller in sorted(pull, key=lambda c: (-len(pull[c]), c)):
+            mine = pull[caller] - claimed
+            if not mine:
+                continue
+            claimed |= mine
+            groups.append((caller, mine))
+        orphans = front_keys - claimed
+        out += ["**By subsystem** — the same functions, grouped under the "
+                "caller that pulls in",
+                "the most of them. A rung-1 *count* is not a count of jobs: "
+                "these cluster into",
+                "screens, and a screen already at rung 2 is one the port has "
+                "but has not finished.", "",
+                "| Subsystem | Its rung | Rung-1 deps | sim | rend | Insns |",
+                "|---|---|---|---|---|---|"]
+        for caller, mine in groups[:20]:
+            owner = fns.get(caller)
+            label = owner.label if owner else f"FUN_{caller[0] + 0x1000:04x}_{caller[1]:04x}"
+            rung = f"{owner.rung}·{owner.rung_name}" if owner else "—"
+            sim = sum(1 for k in mine if fns[k].bucket == "simulation")
+            out.append(f"| `{label}` | {rung} | {len(mine)} | {sim} | "
+                       f"{len(mine) - sim} | {sum(fns[k].insns for k in mine)} |")
+        if len(groups) > 20:
+            rest = sum(len(m) for _, m in groups[20:])
+            out.append(f"| … and {len(groups) - 20} smaller subsystems | | "
+                       f"{rest} | | | |")
+        if orphans:
+            # Not a residual to ignore: G10 says a caller list is only as
+            # complete as the discovery walk, so some of these are called
+            # from behind a jump table and are not orphans at all.
+            out.append(f"| *(no known caller — see G10)* | | {len(orphans)} | "
+                       f"| | {sum(fns[k].insns for k in orphans)} |")
+        out.append("")
+
     # --- functions ---------------------------------------------------------
     out += ["## Functions", "",
             "| Name | Address | Chunk | Bucket | Rung | Insns | Reads | Writes |",
