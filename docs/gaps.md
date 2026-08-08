@@ -714,6 +714,42 @@ its reason in the map; seven of those are the near/far split whose cause is
 recorded above as **unresolved**, with the `cmp` bound and the `ja` default
 target disagreeing about the table's length.
 
+### The near/far split, resolved by reading the bytes — 2026-08-08
+
+It was neither of the two readings above. **The displacement is not always the
+table's base.** When a switch's lowest case is not zero, the compiler folds the
+bias into the displacement — `disp = table + 2 * (-low)` — so reading `count`
+entries *from the displacement* starts partway into a table that began earlier
+and runs off its end into code. That is the near/far split, exactly:
+
+    1001:bd4c   jmp cs:[bx-0x429e]   disp 0xbd62, real table 0xbd52, ja 0xbd74
+    1001:50e7   jmp cs:[bx+0x50fc]   disp 0x50fc, real table 0x50ec, ja 0x511a
+
+Both biased by 8. Read from the displacement: 9 arms then 8 words of code, and
+15 then 8 — the two runs the refusals had been reporting. Read from the real
+base, every entry is an arm and the spread is `0x68` and `0x3a5`.
+
+The second fact needed to place them was in the guard all along: Borland puts
+the default arm *after* the table, so **the `ja` target is where the table
+ends** and the base is `default - 2 * count`. Two for two, and the entries
+either side prove it — `0xbd52` yields `bd46 bd46 bd38 bd84 …`, all arms of
+`init_drive_bounds`.
+
+The displacement is still tried first, so the four tables that already
+resolved resolve the same way; the derived base is a fallback. A fix aimed at
+three functions that quietly re-placed the other four would move the call
+graph for reasons nothing recorded.
+
+**Tables followed: 4 -> 7.** `sell_spare_part`, `garage_hub_dispatcher` and
+`init_drive_bounds` recovered. Five `cs`-relative refusals remain, all with a
+guard shape this does not reach — `1001:8806` jumps `jbe` *to* the scale and
+reaches its default by a separate `jmp`, so there is no default target
+adjacent to the compare.
+
+Worth noting what this cost to find: nothing but dumping forty bytes around
+the jump and looking at them. The two published readings before it were both
+inferences from the *symptom*, and both wrong.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**

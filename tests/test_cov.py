@@ -170,7 +170,7 @@ def test_negative_displacement_is_a_spelling_not_a_sign():
     # Capstone renders the displacement signed; the operand is the same bits.
     got, why = _resolve(image, -0x77E4)
     assert got == arms, why
-    assert "3 entries at 0x881c" in why
+    assert "3 entries at the displacement 0x881c" in why
 
 
 def test_arms_far_from_the_table_are_refused():
@@ -215,3 +215,62 @@ def test_a_frame_slot_jump_is_named_as_one_not_as_a_missing_table():
     assert got == []
     assert "frame slot [bp-0x8]" in why
     assert "not a table" in why
+
+
+def test_a_biased_table_is_placed_from_the_default_target():
+    """The displacement is not always the table's base (G10).
+
+    When a switch's lowest case is not zero the compiler folds the bias into
+    the displacement, so reading `count` entries from it walks off the end of
+    a table that started earlier. SR2 has two, both biased by 8: read from
+    the displacement they give 9 arms then 8 words of code, and 15 then 8 —
+    which is exactly the near/far split the refusals reported for months.
+
+    The second fact needed to place them is in the guard: Borland puts the
+    default arm after the table, so the `ja` target is where the table ends.
+    """
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_16
+    md = Cs(CS_ARCH_X86, CS_MODE_16)
+    md.detail = True
+
+    arms = [0x0200, 0x0210, 0x0220, 0x0230]
+    table = 0x0040                      # where the table really starts
+    disp = table + 2 * 2                # biased by two entries
+    default = table + 2 * len(arms)     # ...so the `ja` lands here
+
+    buf = bytearray(0x10000)
+    buf[0x00:0x05] = bytes([0x3D, len(arms) - 1, 0x00,          # cmp ax, 3
+                            0x77, 0x00])                        # ja +0 (patched)
+    # capstone reads the branch target from the encoded rel8; place the `ja`
+    # so its target is `default`.
+    rel = default - 0x05
+    assert 0 <= rel < 0x80
+    buf[0x03:0x05] = bytes([0x77, rel])
+    buf[0x05:0x0A] = bytes([0x2E, 0xFF, 0xA7, disp & 0xFF, disp >> 8])
+    for i, a in enumerate(arms):
+        buf[table + i * 2: table + i * 2 + 2] = a.to_bytes(2, "little")
+    for a in arms:
+        buf[a] = 0x90
+    # Past the table is code, which is what makes reading from `disp` wrong.
+    buf[default:default + 8] = bytes([0x8B, 0x1E, 0x02, 0xAA] * 2)
+
+    image = bytes(buf)
+    guard = list(md.disasm(image[0:5], 0))
+    jmp = list(md.disasm(image[5:0x0A], 5))[0]
+    got, why = cov.jump_table_targets(_FakeTarget(image), 0x1000, jmp, guard)
+
+    assert got == arms, why
+    assert "biased" in why and f"{default:#06x}" in why
+
+
+def test_an_unbiased_table_still_reads_from_the_displacement():
+    """The four tables that already resolved must not move under this.
+
+    A fix aimed at three functions that quietly re-placed the other four
+    would change the call graph for reasons nothing recorded.
+    """
+    arms = [0x0120, 0x0130, 0x0140]
+    image = _switch_image(0x0100, arms, 0x0100)
+    got, why = _resolve(image, 0x0100)
+    assert got == arms
+    assert "at the displacement" in why

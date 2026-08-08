@@ -177,6 +177,10 @@ _TABLE_MAX = 256
 #: `0x8b55` is `55 8b`, a `push bp ; mov bp, sp` prologue. 0x1000 is three
 #: times the largest observed arm and a seventh of the smallest false one.
 _TABLE_REACH = 0x1000
+#: Conditionals that send an out-of-range index to the default arm.
+#: Their target is where the table ends, which is the only way to
+#: place a table whose lowest case is not zero.
+_OUT_OF_RANGE = {"ja", "jnbe", "jb", "jnae", "jae", "jnb"}
 
 
 def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
@@ -242,11 +246,22 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
         return [], "zero displacement — `[reg]` has no table base"
 
     bound = None
-    for prev in recent[-_TABLE_LOOKBACK:][::-1]:
+    default = None
+    window = recent[-_TABLE_LOOKBACK:]
+    for i in range(len(window) - 1, -1, -1):
+        prev = window[i]
         if prev.mnemonic == "cmp" and len(prev.operands) == 2 \
                 and prev.operands[0].type == X86_OP_REG \
                 and prev.operands[1].type == X86_OP_IMM:
             bound = prev.operands[1].imm
+            # The conditional that skips the switch goes to the default arm,
+            # and Borland puts the default *after* the table — so its target
+            # is where the table ends. That is the second fact needed to
+            # place a biased table; see below.
+            if i + 1 < len(window) and window[i + 1].mnemonic in _OUT_OF_RANGE \
+                    and window[i + 1].operands \
+                    and window[i + 1].operands[0].type == X86_OP_IMM:
+                default = window[i + 1].operands[0].imm & 0xFFFF
             break
     if bound is None:
         return [], f"no `cmp reg, imm` within {_TABLE_LOOKBACK} instructions"
@@ -255,10 +270,55 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
         return [], f"implausible entry count {count}"
 
     base = target.real_seg(gseg) * 16
-    raw = bytes(target.lm[base + disp: base + disp + count * 2])
-    if len(raw) < count * 2:
-        return [], "table runs off the end of the image"
-    targets = [int.from_bytes(raw[i * 2:i * 2 + 2], "little") for i in range(count)]
+
+    def entries_at(table: int):
+        raw = bytes(target.lm[base + table: base + table + count * 2])
+        if len(raw) < count * 2:
+            return None
+        return [int.from_bytes(raw[i * 2:i * 2 + 2], "little")
+                for i in range(count)]
+
+    # **The displacement is not always the table's base.** When a switch's
+    # lowest case is not zero the compiler folds the bias into the
+    # displacement — `disp = table + 2 * (-low)` — so reading `count` entries
+    # from `disp` walks off the end of a table that started earlier. SR2 has
+    # two, both biased by exactly 8:
+    #
+    #   1001:bd4c  jmp cs:[bx-0x429e]   disp 0xbd62, table 0xbd52, ja 0xbd74
+    #   1001:50e7  jmp cs:[bx+0x50fc]   disp 0x50fc, table 0x50ec, ja 0x511a
+    #
+    # Read from the displacement, both give a run of plausible arms followed
+    # by code — 9 then 8, and 15 then 8, which is exactly the near/far split
+    # the refusals reported. Read from `default - 2 * count` every entry is an
+    # arm.
+    #
+    # `disp` is tried first so the four tables that already resolved keep
+    # resolving the same way and the call graph does not move under a fix
+    # aimed elsewhere.
+    candidates = [(disp, "at the displacement")]
+    if default is not None:
+        biased = (default - 2 * count) & 0xFFFF
+        if biased != disp:
+            candidates.append(
+                (biased, f"biased: the `ja` default at {default:#06x} ends the "
+                         f"table, so it starts {2 * count} bytes earlier"))
+
+    targets = None
+    for table, how in candidates:
+        cand = entries_at(table)
+        if cand is None:
+            continue
+        if all(abs(t - table) <= _TABLE_REACH for t in cand):
+            targets, disp, why_base = cand, table, how
+            break
+    if targets is None:
+        # Fall back to the displacement so the refusal below reports the run
+        # length a reader can act on, rather than silently reporting the
+        # second candidate's.
+        targets = entries_at(disp)
+        if targets is None:
+            return [], "table runs off the end of the image"
+        why_base = "at the displacement"
 
     # "It decodes" is very nearly no test at all: almost any 16-bit value is a
     # valid x86 instruction somewhere, so this gate passed tables made
@@ -285,8 +345,8 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
         if not list(md.disasm(bytes(target.lm[base + t: base + t + 16]), t, count=1)):
             return [], (f"entry {t:#06x} does not decode — refusing the whole "
                         f"table rather than part of it")
-    return targets, (f"{count} entries at {disp:#06x}, bound `cmp reg, "
-                     f"{bound}`")
+    return targets, (f"{count} entries {why_base} {disp:#06x}, bound "
+                     f"`cmp reg, {bound}`")
 
 
 def discover(target, fn: FnCfg, max_insns: int = 20_000) -> tuple[
