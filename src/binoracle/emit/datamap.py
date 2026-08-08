@@ -61,6 +61,8 @@ def render(atlas: Atlas, title: str = "Data map") -> str:
         f"| Operands under a segment override (segment unresolved) | "
         f"{sum(f.foreign_slots for f in fns.values())} in "
         f"{sum(1 for f in fns.values() if f.foreign_slots)} functions |",
+        f"| Port citations matched under another segment spelling | "
+        f"{len(atlas.citation_aliases)} |",
         f"| Jump tables followed | "
         f"{sum(len(f.jump_tables) for f in fns.values())} |",
         f"| Indirect jumps **not** followed | "

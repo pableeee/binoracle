@@ -649,6 +649,38 @@ fails if a future emulator computes one correctly.
 
 ---
 
+### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
+
+**D1's canonicalisation was only half applied, and this is the other half.**
+`discover` canonicalises every key it builds — one spelling per linear
+address, because real mode writes each byte many ways and a segment step of 1
+is an offset step of 0x10. The two sets it is compared *against* never went
+through it:
+`ported` is scraped out of a project's doc comments and `oracled` is read off
+`oracle.toml`, both written by hand, and both were matched on the `(seg, off)`
+pair.
+
+So a project that cited `FUN_1001_c6f6` for a routine the atlas spells
+`FUN_1000_c706` was told it had not ported it. Four sr2pc functions were
+affected — `max_rpm_metric`, `freeze_drive_controls`, `show_message_and_wait`,
+`poll_input_with_timeout` — and the failure runs one way only: it
+**understates**, and it puts finished work back on the "not ported yet" list
+that the porting front is ordered by. sr2pc's own `check_citations.py` found
+it by cross-checking citations against the atlas, which is a check nothing
+inside binoracle was doing.
+
+Fixed by comparing `Function.linear` against linear sets. The map now carries
+a **"Port citations matched under another segment spelling"** row, because a
+project whose notes drift between two spellings for one routine has a problem
+worth seeing rather than absorbing — the count going up is a signal, not a
+success.
+
+Worth stating that this moved a progress number without any porting being
+done: sr2pc's ported count rose by three (the fourth is `platform`, outside
+the denominator). That is the opposite of the cherry-picked-denominator
+failure mode and the same lesson from the other end — a number that moves
+when only the measurement changed has to say so.
+
 ### G-struct — A generator cannot ask the tool to lay out a structure — ✅ closed as unnecessary (2026-08-07)
 
 sr2pc's oracle plan filed this as the reason Phase B would "stall early":

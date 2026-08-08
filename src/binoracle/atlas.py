@@ -118,6 +118,16 @@ class Function:
         return (self.seg, self.off)
 
     @property
+    def linear(self) -> int:
+        """The one number a seg:off pair really names.
+
+        Real mode writes each byte many ways, so any comparison against an
+        address a human wrote down has to happen here rather than on the
+        pair.
+        """
+        return self.seg * 16 + self.off
+
+    @property
     def ghidra(self) -> str:
         return f"FUN_{self.seg + 0x1000:04x}_{self.off:04x}"
 
@@ -228,6 +238,11 @@ class Atlas:
     init_report: list[str] = field(default_factory=list)
     mined: int = 0
     gap_scores: dict[tuple[int, int], float] = field(default_factory=dict)
+    #: Port citations that named the right byte with the other segment
+    #: spelling: `(as cited, as the atlas spells it)`. Recorded rather than
+    #: quietly accepted — a project whose notes drift between two spellings
+    #: for one routine has a problem the tool should surface, not absorb.
+    citation_aliases: list = field(default_factory=list)
 
     @property
     def claimed_bytes(self) -> int:
@@ -968,10 +983,25 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
     ported = scrape_addresses(cfg.map_ported) if getattr(cfg, "map_ported", None) else set()
     oracled = {(f.gseg - cfg.target.layout.ghidra_base, f.off)
                for f in cfg.fns.values()}
+    # Match on the linear address, not on the pair. `discover` canonicalises
+    # every key it makes — one spelling per byte — but these two sets are
+    # *written by hand elsewhere*: a project cites `FUN_1001_c6f6` in a doc
+    # comment, oracle.toml names `1000:c706`, and in real mode both are the
+    # same byte, because a segment step of 1 is an offset step of 0x10.
+    #
+    # Comparing pairs made those miss, silently and in the direction that
+    # understates: four sr2pc functions the port really had implemented read
+    # as rung 1 and sat on the "not ported yet" work list. A citation that
+    # names the right byte is a correct citation, whichever way it spells it.
+    ported_lin = {seg * 16 + off for seg, off in ported}
+    oracled_lin = {seg * 16 + off for seg, off in oracled}
+    aliases = sorted(
+        (k, fn.key) for fn in functions.values() for k in ported
+        if k != fn.key and k[0] * 16 + k[1] == fn.seg * 16 + fn.off)
     for fn in functions.values():
         fn.bucket = classify(fn, buckets, fn_buckets)
-        fn.ported = fn.key in ported
-        fn.oracled = fn.key in oracled
+        fn.ported = fn.linear in ported_lin
+        fn.oracled = fn.linear in oracled_lin
 
     claimed = _merge([(f.lo, f.hi) for f in functions.values()])
     gaps = [(claimed[i][1], claimed[i + 1][0])
@@ -996,8 +1026,8 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                     if claimed[i + 1][0] > claimed[i][1]]
         for fn in functions.values():
             fn.bucket = classify(fn, buckets, fn_buckets)
-            fn.ported = fn.key in ported
-            fn.oracled = fn.key in oracled
+            fn.ported = fn.linear in ported_lin
+            fn.oracled = fn.linear in oracled_lin
 
     # Score only the largest gaps — the rest are padding-sized and the
     # sampling would cost more than the answer is worth.
@@ -1011,4 +1041,4 @@ def build(cfg: Config, seeds_path: Path, names_path: Path | None = None,
                  claimed=claimed, gaps=gaps, image_size=len(target.lm),
                  segment_labels=labels, resolution=resolution, rounds=rounds,
                  init_report=init_report, gap_scores=gap_scores,
-                 mined=len(mined))
+                 mined=len(mined), citation_aliases=aliases)

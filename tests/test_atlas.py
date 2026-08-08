@@ -338,3 +338,46 @@ def test_followed_tables_are_listed_too(built):
     text = datamap.render(built)
     assert "| Jump tables followed | 1 |" in text
     assert "| `caller` | `1000:002a` | 9 entries at 0x2702 |" in text
+
+
+# --- one byte, many spellings -----------------------------------------------
+
+def test_a_citation_counts_whichever_way_it_spells_the_address(
+        synthetic_project, seeds_file, tmp_path):
+    """Real mode writes each byte many ways, and a citation is a human's text.
+
+    `discover` canonicalises every key it makes, so the atlas holds one
+    spelling per byte. The ported set does not go through that — it is
+    scraped out of a project's doc comments — so comparing pairs made a
+    correct citation miss. In sr2pc that silently understated four functions
+    and left them on the "not ported yet" work list.
+
+    `caller` is at 1000:0020; 1001:0010 is the same byte.
+    """
+    port = tmp_path / "src.rs"
+    port.write_text("/// Ported from `FUN_1001_0010`, the other spelling.\n")
+    toml = synthetic_project
+    toml.write_text(toml.read_text() + f'\n[map]\nported = "{port}"\n')
+
+    built = atlas.build(config.load(toml), seeds_file)
+
+    fn = built.functions[CALLER]
+    assert fn.ghidra == "FUN_1000_0020", "the atlas spells it the canonical way"
+    assert fn.ported, "a citation naming the right byte is a correct citation"
+    assert fn.rung == 2
+    assert built.citation_aliases == [((1, 0x10), CALLER)]
+    assert ("| Port citations matched under another segment spelling | 1 |"
+            in datamap.render(built))
+
+
+def test_an_exact_citation_is_not_reported_as_an_alias(
+        synthetic_project, seeds_file, tmp_path):
+    """The alias row counts drift, so the ordinary case must not inflate it."""
+    port = tmp_path / "src.rs"
+    port.write_text("Ported from `FUN_1000_0020`.\n")
+    toml = synthetic_project
+    toml.write_text(toml.read_text() + f'\n[map]\nported = "{port}"\n')
+
+    built = atlas.build(config.load(toml), seeds_file)
+    assert built.functions[CALLER].ported
+    assert built.citation_aliases == []
