@@ -302,13 +302,31 @@ def jump_table_targets(target, gseg: int, ins, recent) -> tuple[list[int], str]:
             candidates.append(
                 (biased, f"biased: the `ja` default at {default:#06x} ends the "
                          f"table, so it starts {2 * count} bytes earlier"))
+    # Borland emits the table *inline*, immediately after the jump, aligned to
+    # a word. That is the general form of the bias above and needs no guard
+    # shape at all — where the `ja` rule places two of SR2's tables, this one
+    # places six, including four whose default is reached by a separate `jmp`
+    # so there is no adjacent target to derive from. In every one of the six
+    # the displacement is exactly 0x10 past it: the switch's lowest case is 8.
+    inline = (ins.address + ins.size + 1) & 0xFFFE
+    if inline not in {c for c, _ in candidates}:
+        candidates.append(
+            (inline, f"inline: the table follows the jump at {inline:#06x}, "
+                     f"and the displacement is {(disp - inline) & 0xFFFF:#x} "
+                     f"past it"))
 
     targets = None
     for table, how in candidates:
         cand = entries_at(table)
         if cand is None:
             continue
-        if all(abs(t - table) <= _TABLE_REACH for t in cand):
+        # An entry of 0 is not an arm: offset 0 of a code segment is not a
+        # basic block of anything. Without this, a run of zeroed bytes passes
+        # the distance test trivially — every zero is "near" a small base —
+        # and a candidate base can be rescued by data that says nothing. The
+        # synthetic table test caught exactly that when the inline candidate
+        # was added.
+        if all(cand) and all(abs(t - table) <= _TABLE_REACH for t in cand):
             targets, disp, why_base = cand, table, how
             break
     if targets is None:

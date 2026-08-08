@@ -750,6 +750,35 @@ Worth noting what this cost to find: nothing but dumping forty bytes around
 the jump and looking at them. The two published readings before it were both
 inferences from the *symptom*, and both wrong.
 
+**And the `ja` rule was the special case.** Dumping the same forty bytes at
+the five sites it could not reach showed the general form: **Borland emits the
+table inline, immediately after the `jmp`, word-aligned.** The `ja` target
+happens to mark its end; the jump instruction marks its start, and that needs
+no guard shape at all.
+
+| candidate | tables it places |
+|---|---|
+| the displacement | 4 |
+| `ja` default `- 2 * count` | +2 |
+| word-aligned after the `jmp` | +4 |
+
+**Tables followed: 4 -> 10 of the fifteen indirect jumps**, and in every one
+of the six recovered the displacement is exactly `0x10` past the real base —
+the switch's lowest case is 8 in all of them, which is a fact about this
+compiler's output rather than a coincidence worth trusting blindly, so all
+three candidates are still tried in order and each names which one placed it.
+
+Adding the inline candidate broke a synthetic test, and it was right to: a run
+of **zeroed** bytes passes the distance test trivially, because every zero is
+"near" a small base. An entry of 0 is not an arm — offset 0 of a code segment
+is not a basic block of anything — so a candidate with any zero entry is now
+refused. That gate exists because a test that was written to check something
+else caught it.
+
+Left over: `3c57:2bde`, where the base *is* the displacement and the **count**
+is wrong (9 arms then 4 words of code), the three `jmp [bp-8]` frame slots and
+the four `jmp dx`. None of those is a table-placement problem.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**
