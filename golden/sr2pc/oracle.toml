@@ -487,6 +487,47 @@ d_c  = "ds:0xfeea:u16"   # arg 5 pushed at 1dcb:7f19 ([bp+0xe], the colour)
 d_ip = "ds:0xfede:u16"
 d_cs = "ds:0xfee0:u16"
 
+
+# --- clip_poly's polygon scratch (FUN_1dcb_7f30) ---------------------------
+# `clip_poly` takes three NEAR pointers — the input vertex list, the output
+# vertex list and the output count — and at all 22 call sites in the image
+# every one of them is a caller STACK LOCAL (`lea ax,[bp-0x22]`,
+# `lea ax,[bp-0x62]`, `lea ax,[bp-2]` at 1dcb:42c5, and the same shape at the
+# other 21). There is no fixed address to model, so these are scratch
+# objects on the same reasoning as [struct.fit] and [struct.rect]: near
+# pointers in a small-model 16-bit program are plain DGROUP offsets, so a
+# declared scratch buffer is an exact stand-in for the caller's local.
+#
+# 0xc2f0..0xc4f6 is above the highest global the atlas has observed
+# (ds:0xbc4c) and clear of every other scratch block already declared —
+# [struct.fit] 0xc000..0xc050, [struct.rect]/[struct.src_desc]/
+# [struct.dst_desc] 0xc100..0xc151, roll_x/roll_y 0xc160, pal_src
+# 0xc200..0xc210 — and far below the frame this call builds (sp = 0xff00).
+# NONE of these offsets names anything in the image (B9).
+#
+# A vertex is four bytes, x at +0 and y at +2 (1dcb:7f65 `push [bx+2]`,
+# 1dcb:7f68 `push [bx]`, index `shl si,1; shl si,1`). Signed: the routine
+# compares screen coordinates that go negative, with `jge`/`jle` throughout.
+poly_in = "ds:0xc2f4:i16[16]"    # 8 vertices: x0 y0 x1 y1 ...
+poly_out = "ds:0xc3f4:i16[32]"   # 16 vertices — the callers' own capacity
+                                 # (their `out` local is 0x40 bytes), and
+                                 # also what clip_poly's three internal stack
+                                 # buffers hold before they collide with the
+                                 # next local (bufA bp-0xce vs bp-0x8e, bufC
+                                 # bp-0x84 vs bp-0x44, bufB bp-0x42 vs bp-2)
+out_n = "ds:0xc4f4:i16"          # *out_n, stored at 1dcb:8271
+
+# Guard words either side of each scratch object, declared ONLY so the sweep
+# can prove the write set is exactly `poly_out` + `out_n`. Named by DGROUP
+# offset (B9). All six are in `in` AND `out` — "untouched" is unobservable
+# unless a value was there first.
+c2f0 = "ds:0xc2f0:u16"   # below poly_in
+c314 = "ds:0xc314:u16"   # above poly_in  (0xc2f4 + 32)
+c3f0 = "ds:0xc3f0:u16"   # below poly_out
+c434 = "ds:0xc434:u16"   # above poly_out (0xc3f4 + 64)
+c4f0 = "ds:0xc4f0:u16"   # below out_n
+c4f6 = "ds:0xc4f6:u16"   # above out_n
+
 # 
 
 # ---------------------------------------------------------------------------
@@ -2108,5 +2149,64 @@ out = [
     "d_ip", "d_cs",
     "d_x0", "d_y0", "d_x1", "d_y1", "d_c",
     "clip_x0", "clip_y0", "clip_y1", "clip_x1",
+    "7e10", "7e1a",
+]
+
+# ---------------------------------------------------------------------------
+# FUN_1dcb_7f30 — `clip_poly(in, n, out, out_n) -> int`.
+#
+# Sutherland-Hodgman polygon clipping against the window at DS:0x7e12, four
+# passes in the order left (0x7e12), right (0x7e18), top (0x7e14), bottom
+# (0x7e16) — the routine that establishes those four field roles. 300
+# instructions, 55 blocks, and the same two interpolation helpers
+# `draw_line_clipped` uses (y_at_x FUN_1dcb_0350, x_at_y FUN_1dcb_0327 —
+# read, not inferred from push order).
+#
+# `far-cdecl` from the two `retf`s at 1dcb:827f and 1dcb:8287. FOUR
+# arguments: the body reads exactly [bp+6] [bp+8] [bp+0xa] [bp+0xc], and all
+# 22 call sites are `... ; add sp, 8 ; or ax, ax ; j(e|z)`. The roles come
+# from the push blocks, e.g. 1dcb:42c5:
+#     lea ax,[bp-2]    push ax   -> out_n     [bp+0xc]
+#     lea ax,[bp-0x62] push ax   -> out       [bp+0xa]
+#     mov ax,4         push ax   -> n         [bp+8]
+#     lea ax,[bp-0x22] push ax   -> in        [bp+6]
+# Every caller in the image passes n = 4.
+#
+# Call sites, decoded from the bytes rather than taken from a call graph:
+#   6 far (`9a 30 7f cb 0d`) at file offsets 0x14a25, 0x160a4, 0x16f15,
+#     0x16f87, 0x18240, 0x182b0
+#   16 near (`e8` rel16 inside segment 1dcb) at 1dcb:8c7e 8d0c 8d9a 8e40
+#     8ea6 9222 92b1 9316 937a 9497 9609 9830 9928 a48f a51b a586
+#
+# `abi` and `probe` numbers, and the block/instruction coverage, are in the
+# generator's NOTES. `probe` finds FOUR DGROUP words read (the clip window,
+# nothing else) and writes only inside `poly_out` / `out_n` — i.e. only
+# through the caller's pointers. The routine has no global state of its own.
+#
+# `n` is passed as a raw word: the tail row that hands it 0xffff is the
+# signed -1 the `jle` at 1dcb:7fcf sees, and it is legal (the loop never
+# runs).
+[fn.clip_poly]
+addr = "1dcb:7f30"
+call = "far-cdecl"
+generator = "generators/clip_poly.py"
+args = ["in_ptr", "n", "out_ptr", "count_ptr"]
+in = [
+    "clip_x0", "clip_y0", "clip_y1", "clip_x1",
+    "n", "poly_in",
+    "poly_out", "out_n",
+    "c2f0", "c314", "c3f0", "c434", "c4f0", "c4f6",
+    "7e10", "7e1a",
+]
+# Read `out` in this order: the boolean the callers branch on, then the count
+# it stored, then the vertex buffer (meaningful only for the first `out_n`
+# vertices — everything past that must still be the sentinel it went in as),
+# then everything the routine must NOT have touched: its own input list, the
+# clip window, and the eight guard words.
+out = [
+    "ax:i16", "out_n", "poly_out",
+    "poly_in",
+    "clip_x0", "clip_y0", "clip_y1", "clip_x1",
+    "c2f0", "c314", "c3f0", "c434", "c4f0", "c4f6",
     "7e10", "7e1a",
 ]
