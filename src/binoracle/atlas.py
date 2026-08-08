@@ -62,6 +62,18 @@ _FUN = re.compile(r"FUN_([0-9a-f]{4})_([0-9a-f]{4})")
 # A symbol-registry row: | `FUN_1001_cb98` | `powertrain_step` | …
 _NAMED = re.compile(r"`FUN_([0-9a-f]{4})_([0-9a-f]{4})`\s*\|\s*`([a-z0-9_]+)`",
                     re.IGNORECASE)
+# A registry row whose *name* column says the address is not a routine, by the
+# convention the registry already uses: `| \`FUN_2a21_3df0\` | *(alias)* | …`.
+#
+# Seeding is deliberately format-agnostic — any file mentioning an address
+# seeds it — which means writing down that something is NOT a function is
+# exactly what keeps it in the atlas. sr2pc documented `1001:fff0` as an alias
+# of `1dcb:2350` and thereby guaranteed it a permanent rung-0 row. The note
+# has to be able to retire the address, or the honest thing to write and the
+# useful thing to write are opposites.
+_NOT_A_ROUTINE = re.compile(
+    r"`FUN_([0-9a-f]{4})_([0-9a-f]{4})`\s*\|\s*\*\((?:alias|not a routine)\)\*",
+    re.IGNORECASE)
 
 FnKey = tuple[int, int]          # (real segment, offset)
 
@@ -239,7 +251,10 @@ def _load_seeds(path: Path) -> tuple[set[FnKey], dict[FnKey, str]]:
     so a project's existing notes are the seed list without a new export step.
     """
     text = Path(path).read_text(errors="replace")
-    seeds = {(int(s, 16) - 0x1000, int(o, 16)) for s, o in _FUN.findall(text)}
+    excluded = {(int(s, 16) - 0x1000, int(o, 16))
+                for s, o in _NOT_A_ROUTINE.findall(text)}
+    seeds = {(int(s, 16) - 0x1000, int(o, 16))
+             for s, o in _FUN.findall(text)} - excluded
     names = {(int(s, 16) - 0x1000, int(o, 16)): n
              for s, o, n in _NAMED.findall(text)}
     return seeds, names
@@ -396,7 +411,64 @@ def discover(cfg: Config, target, seeds: set[FnKey],
     for key, callers in callers_of.items():
         if key in functions:
             functions[key].callers = callers
+
+    dropped = _drop_non_functions(functions)
+    if dropped:
+        # Counted and printed, never silently shrunk (B8). Dropping these is a
+        # judgement, and a reader has to be able to check it.
+        for key, why in dropped:
+            print(f"atlas: dropped FUN_{key[0] + 0x1000:04x}_{key[1]:04x} — {why}")
+        print(f"atlas: {len(dropped)} discovered address(es) were not functions")
     return functions
+
+
+def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, str]]:
+    """Remove discovered addresses that are not routines (gaps.md G9).
+
+    A call-graph walk records whatever a call instruction points at. Two shapes
+    of that are provably not functions, and both were sitting at rung 0 in SR2
+    permanently, because there is nothing to name and so nothing can move them:
+
+    * **Inside another function, and nobody calls it.** SR2's `1001:3f38` is
+      five bytes of another instruction's tail: disassembling there lands
+      mid-instruction and resyncs into `alloc_part_node`, and a segment-wide
+      scan finds zero callers where every real routine finds at least one.
+      Both halves are required — a real function *can* start inside another's
+      byte range (SR2 has jump islands and shared epilogues), so overlap alone
+      is not evidence; overlap with no caller is.
+    * **The same bytes under a different segment.** SR2's `1001:fff0` is
+      `1dcb:2350`, 0xce into `narrows`, reached through a different segment
+      register. Both disassemble to the same 44 instructions.
+
+    The alternative was to give them names so the ladder would round to zero,
+    which reports a fact about this tool as a fact about the binary.
+    """
+    keep = sorted(functions.values(), key=lambda f: (-f.insns, f.seg, f.off))
+    claimed: dict[int, FnKey] = {}          # linear entry -> the function owning it
+    spans: list[tuple[int, int, FnKey]] = []
+    dropped: list[tuple[FnKey, str]] = []
+
+    for fn in keep:
+        lin = fn.seg * 16 + fn.off
+        owner = claimed.get(lin)
+        if owner is not None and owner != fn.key:
+            dropped.append((fn.key, f"linear {lin:#07x} is already "
+                                    f"FUN_{owner[0] + 0x1000:04x}_{owner[1]:04x} "
+                                    f"— the same bytes under another segment"))
+            continue
+        inside = next((k for lo, hi, k in spans
+                       if k[0] == fn.seg and lo < lin < hi), None)
+        if inside is not None and not fn.callers:
+            dropped.append((fn.key, f"entry lies inside "
+                                    f"FUN_{inside[0] + 0x1000:04x}_{inside[1]:04x} "
+                                    f"and nothing calls it"))
+            continue
+        claimed[lin] = fn.key
+        spans.append((fn.lo, fn.hi, fn.key))
+
+    for key, _ in dropped:
+        functions.pop(key, None)
+    return dropped
 
 
 _STACK_REGS = {"bp", "sp"}

@@ -290,7 +290,7 @@ maps a heap.
 numbers demand it — by dirty pages via the existing `UC_HOOK_MEM_WRITE` path.
 Measure before building that.
 
-### G9 — The atlas records addresses that are not functions
+### G9 — The atlas records addresses that are not functions — 🟡 partly closed
 
 Two of SR2's 845 discovered "functions" are artefacts of the discovery walk,
 and they cannot leave rung 0 because there is nothing to name:
@@ -320,6 +320,42 @@ Related and already closed: the six phantom functions at offsets past 0xFFFF,
 where capstone's unwrapped near-call target produced a duplicate of a real
 routine at `imm & 0xFFFF`. Same family — the discovery walk trusting an
 address it should have checked — and the fix there was three characters.
+
+
+**Closed for two of the three shapes (2026-08-08).** `discover` now drops a
+candidate whose entry lies strictly inside an already-discovered function in
+the same segment *with no callers*, and one whose linear entry is already
+claimed by another function's entry. Both halves of the first test are
+required: a real routine can begin inside another's byte range — this binary
+has jump islands and shared epilogues — so overlap alone is not evidence.
+Drops are printed with the reason, never subtracted silently (B8). On SR2 it
+strikes `FUN_1001_3f38` and `FUN_44b0_02ba`.
+
+Separately, and this one was self-inflicted: seeding is format-agnostic, so
+*writing down that an address is not a function is what keeps it in the atlas*.
+The registry's existing convention — a name column of `*(alias)*` or
+`*(not a routine)*` — is now read as a denylist by `_load_seeds`. Without that,
+the honest thing to write and the useful thing to write were opposites.
+
+**Still open: `FUN_1001_fff0`.** The bytes are `1dcb:2350`, 0xce inside
+`narrows`; the "entry" is `mov ds, ax` with no prologue, reading `[bp-6]` and
+leaving through an epilogue for a frame it never built. Neither rule reaches
+it. Not the claim rule, because no function's *entry* sits at that linear
+address — it is mid-`narrows`. And not the no-callers rule, because it **has**
+two: `video_options_menu` (`1001:00c0`) and `sound_options_menu` (`1001:01ea`).
+
+That is the interesting part rather than an inconvenience. Both callers sit at
+the very bottom of segment 1001 and the target is at the very top, so the
+displacement is a backward one that wrapped — the same arithmetic that produced
+the six phantom functions, arriving at a *valid* offset this time. Whether the
+CPU really goes there (16-bit IP does wrap, so it might) or the two callers
+have a mis-decoded instruction is the question, and it is a question about
+those two routines rather than about this address. Answering it needs their
+disassembly read at the call site, not another rule here.
+
+One artefact in 471 port-surface functions, documented with its evidence, is
+where this stops. A rule invented to make it disappear would be the kind that
+deletes a real function later.
 
 ### G6 — No interrupt or syscall handling
 
