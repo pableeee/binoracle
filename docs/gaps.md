@@ -424,7 +424,32 @@ at `3925:23e4` and the bankroll arithmetic behind it.
 Still open: register-indirect jumps with no table (`jmp bx`), tables reached
 through `ds` rather than `cs`, and **the caller lists themselves**.
 
-### Why the caller lists are harder than they look — tried and reverted
+### Closed for caller lists too, 2026-08-08 — after one honest failure
+
+`atlas.discover` now follows the same tables, and the containment test that
+made the first attempt destructive was the real bug rather than the walk.
+
+`_drop_non_functions` tested "is this entry inside another function" against
+`(fn.lo, fn.hi)`, the **bounding box** of everything the walk reached. Follow a
+switch and the arms sit anywhere in the segment, so the box swallows every
+routine lying between them. The test now runs against `Function.claimed` — the
+merged intervals of the bytes instructions actually occupy — so a gap between
+two arms is no longer *inside* anything.
+
+The numbers, with the tables followed: **847 functions and zero drops**, up
+from 842 with 38 dropped on the first attempt, and image coverage 76% -> 78%.
+`FUN_3925_1bba`, this gap's own worked example, carries `gas_station_screen`.
+`save_game_screen`, `part_fits_car` and `car_condition_report` — the named
+casualties of the first try — are all present.
+
+Zero-caller functions rose from 97 to 121, which is not a regression: the
+population grew and the walk now reaches code it never saw. Those counts still
+mean "no direct caller found" and the printed note still says so.
+
+Still open: register-indirect jumps with no table (`jmp bx`), and tables
+reached through `ds` rather than `cs`.
+
+### The first attempt, and why it looked like progress
 
 `atlas.discover` builds the call graph with its own walk, so the obvious next
 step was to give it the same resolver. It works, and it is wrong.

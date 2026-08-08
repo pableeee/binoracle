@@ -86,6 +86,12 @@ class Function:
     insns: int = 0
     lo: int = 0                  # linear extent of the bytes it claims
     hi: int = 0
+    #: Merged linear intervals of the bytes this function's instructions
+    #: actually occupy. `lo`/`hi` are their bounding box, which is not the
+    #: same thing once a switch's arms are followed: the arms sit anywhere in
+    #: the segment, so the box swallows every routine in between while the
+    #: claim does not. Containment tests must use this.
+    claimed: list = field(default_factory=list)
     interrupts: int = 0          # `int` instructions — asks DOS/BIOS for something
     indirect_calls: int = 0
     callers: set[FnKey] = field(default_factory=set)
@@ -306,6 +312,8 @@ def discover(cfg: Config, target, seeds: set[FnKey],
         fn = Function(seg=seg, off=entry, name=names.get((seg, entry), ""),
                       lo=base + entry, hi=base + entry)
         visited: set[int] = set()
+        seen_sizes: dict = {}      # off -> instruction size, for the claim set
+        seen_ins: dict = {}        # off -> capstone insn, for jump-table lookback
         local = [entry]
         while local:
             off = local.pop()
@@ -317,6 +325,8 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     break
                 ins = decoded[0]
                 groups, mnemonic = set(ins.groups), ins.mnemonic
+                seen_sizes[off] = ins.size
+                seen_ins[off] = ins
                 fn.hi = max(fn.hi, min(base + off + ins.size, len(image)))
                 fn.lo = min(fn.lo, base + off)
 
@@ -399,15 +409,23 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                     if (ins.operands and ins.operands[0].type == X86_OP_IMM
                             and far_target(ins) is None):
                         local.append(ins.operands[0].imm & 0xFFFF)   # IP wraps
-                    # NOT followed here, deliberately — see G10 in
-                    # docs/gaps.md. `cov` follows Borland switches and this
-                    # walk must not, because this one also computes `fn.hi`:
-                    # a switch's arms sit anywhere in the segment, so
-                    # following them stretches the function's span across
-                    # every real routine in between, and `_drop_non_functions`
-                    # then removes them as "inside another function". Tried
-                    # 2026-08-08; it deleted 38 functions including
-                    # save_game_screen.
+                    elif mnemonic == "jmp":
+                        # A Borland switch, followed for the same reason `cov`
+                        # follows it (G10): a routine called only from an arm
+                        # behind one otherwise reads as having no callers, and
+                        # `_drop_non_functions` acts on that.
+                        #
+                        # This was tried once before and reverted, because the
+                        # arms stretch `fn.hi` across every routine between
+                        # them and the containment test then deleted 38 real
+                        # functions. That test now runs against `fn.claimed`,
+                        # the bytes actually decoded, so a gap between arms is
+                        # no longer inside anything.
+                        from . import cov as _cov
+                        before = [seen_ins[o] for o in sorted(seen_ins) if o < off]
+                        tgts, _why = _cov.jump_table_targets(
+                            target, seg + 0x1000, ins, before)
+                        local.extend(tgts)
                     if mnemonic in ("jmp", "ljmp"):
                         break
                     off += ins.size
@@ -415,6 +433,8 @@ def discover(cfg: Config, target, seeds: set[FnKey],
                 off += ins.size
 
         fn.insns = len(visited)
+        fn.claimed = _merge(sorted(
+            (base + o, base + o + seen_sizes.get(o, 1)) for o in visited))
         functions[fn.key] = fn
 
     for key, callers in callers_of.items():
@@ -463,7 +483,7 @@ def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, s
     """
     keep = sorted(functions.values(), key=lambda f: (-f.insns, f.seg, f.off))
     claimed: dict[int, FnKey] = {}          # linear entry -> the function owning it
-    spans: list[tuple[int, int, FnKey]] = []
+    spans: list[tuple[int, int, FnKey]] = []   # (lo, hi, key) over *claimed* bytes
     dropped: list[tuple[FnKey, str]] = []
 
     for fn in keep:
@@ -474,6 +494,10 @@ def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, s
                                     f"FUN_{owner[0] + 0x1000:04x}_{owner[1]:04x} "
                                     f"— the same bytes under another segment"))
             continue
+        # Against the bytes actually claimed, not the bounding box. Once a
+        # switch's arms are followed a function's box spans everything between
+        # the arms, and testing against it deletes every routine that happens
+        # to live in the gap — 38 of them on SR2, including save_game_screen.
         inside = next((k for lo, hi, k in spans
                        if k[0] == fn.seg and lo < lin < hi), None)
         if inside is not None and not fn.callers:
@@ -484,7 +508,7 @@ def _drop_non_functions(functions: dict[FnKey, Function]) -> list[tuple[FnKey, s
                                     f"would not be counted)"))
             continue
         claimed[lin] = fn.key
-        spans.append((fn.lo, fn.hi, fn.key))
+        spans.extend((lo, hi, fn.key) for lo, hi in (fn.claimed or [(fn.lo, fn.hi)]))
 
     for key, _ in dropped:
         functions.pop(key, None)
