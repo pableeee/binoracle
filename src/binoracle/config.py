@@ -305,12 +305,30 @@ def load(path: str | Path) -> Config:
         )
 
     m = doc.get("map", {})
+    # The atlas's whole vocabulary. An unrecognised bucket is not a new
+    # category — it is a function that silently leaves every denominator,
+    # because each consumer filters on the names it knows. One `"unclear"`
+    # (a fair English answer, not a word here) removed a routine from the
+    # port-surface count without anything saying so.
+    known_buckets = {"simulation", "renderer", "platform", "runtime",
+                     "unclassified"}
+
+    def _check_bucket(bucket: str, where: str) -> str:
+        if bucket not in known_buckets:
+            raise ValueError(
+                f"[map.{where}] unknown bucket {bucket!r}; expected one of "
+                f"{', '.join(sorted(known_buckets))}. An unknown bucket drops "
+                f"the function out of every denominator silently — say "
+                f"`unclassified` if the disposition is genuinely undecided.")
+        return bucket
+
     labels: dict[int, str] = {}
     buckets: dict[int, str] = {}
     for seg_text, spec in m.get("segment", {}).items():
         seg = int(seg_text, 16) - layout.ghidra_base
         labels[seg] = spec.get("label", "")
-        buckets[seg] = spec.get("bucket", "unclassified")
+        buckets[seg] = _check_bucket(spec.get("bucket", "unclassified"),
+                                     f"segment.{seg_text}")
 
     # Per-function bucket overrides, keyed "<gseg>:<off>" as the map prints
     # them. A segment's bucket is a default, and some segments are genuinely
@@ -321,7 +339,8 @@ def load(path: str | Path) -> Config:
     for key, bucket in m.get("function", {}).items():
         gseg_text, _, off_text = key.partition(":")
         fn_buckets[(int(gseg_text, 16) - layout.ghidra_base,
-                    int(off_text, 16))] = bucket
+                    int(off_text, 16))] = _check_bucket(bucket,
+                                                        f"function.{key}")
 
     return Config(root=root, target=target, regions=regions,
                   structs=structs, words=words, fns=fns, tolerance=tolerance,

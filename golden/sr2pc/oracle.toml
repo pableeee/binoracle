@@ -1417,7 +1417,14 @@ bucket = "renderer"
 # commit_video_mode
 "1001:0628" = "platform"
 # noop_far_stub
-"1001:07ae" = "unclear"
+# noop_far_stub — a lone `retf` with a `0x90` pad, far-called by `main` as its
+# first act and doing nothing at all. An agent answered "unclear", which is a
+# fair reading of a routine with no behaviour but is not a word this atlas
+# knows: the vocabulary is simulation / renderer / runtime / platform, and an
+# unknown bucket silently drops a function out of every denominator. It is
+# `runtime` — a linker or startup artefact the host language has no counterpart
+# for and the port owes nothing to.
+"1001:07ae" = "runtime"
 # ad_column_open
 "1001:0a68" = "renderer"
 # ad_column_close
@@ -1503,14 +1510,28 @@ bucket = "renderer"
 # load_record_list — was `simulation`
 "2a21:6b80" = "platform"
 
+# --- the six that were `unclassified` on purpose, now read -------------------
+# The disposition sweep left these as an admitted gap rather than a guess,
+# which was right at the time. Three naming passes later there is enough
+# context to read them, and the answers are not what a segment default would
+# have given: two are a palette toggle, two are the hall-of-fame file's cipher,
+# one is archive cache eviction, and the largest decides where to point the
+# cursor when the player goes idle.
+# choose_idle_cursor_target — picks a UI element and computes a cursor target.
+# Reads car and part counts, calls the RNG, writes coordinates. No drawing.
+"2a21:4806" = "simulation"
+# scramble_hall_of_fame / unscramble_hall_of_fame — bit 7 over the table's 230
+# bytes, the trivial cipher around the data file. A transformation, sweepable.
+"2a21:70fc" = "simulation"
+"2a21:710c" = "simulation"
+# select_palette_alt / select_palette_base — a two-state palette toggle.
+"2a21:0da6" = "renderer"
+"2a21:0db8" = "renderer"
+# free_record_list — bulk eviction in the archive layer, with free_cached_record.
+"2a21:6bc0" = "platform"
+
 # --- unclassified: recorded as a gap rather than guessed --------------------
 # 4806 is the one that matters — 104 instructions, called by draw_ui_element
 # and poll_input_with_timeout, and it calls rand_below. Ghidra reports
 # overlapping instructions and drops four blocks there, so nothing about it is
 # evidence yet.
-"2a21:4806" = "unclassified"
-"2a21:0da6" = "unclassified"   # 6 insns; Ghidra finds no function at either address
-"2a21:0db8" = "unclassified"
-"2a21:70fc" = "unclassified"   # 6-insn stubs inside the loader band
-"2a21:710c" = "unclassified"
-"2a21:6bc0" = "unclassified"   # 18 insns, no caller found
