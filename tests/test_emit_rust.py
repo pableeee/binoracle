@@ -169,3 +169,27 @@ def test_scalar_out_refuses_the_array_column_shape():
         assert "array-valued columns" in str(e)
     else:
         raise AssertionError("expected a ValueError")
+
+
+def test_a_column_on_both_sides_emits_both_its_values():
+    """A variable that is read AND written is most of what a routine mutates.
+
+    The array-column shape resolved every column by looking the name up in the
+    inputs first, so such a column emitted its input value on both sides and
+    the fixture recorded `output == input` — vacuously true, and invisible:
+    `run` reports the change correctly and `cov` reports 100%, because neither
+    reads the emitted text. Caught by eye on a real function, which is not a
+    method that scales.
+    """
+    fx = Fixture(
+        {"binoracle": FORMAT_VERSION, "fn": "install", "ghidra": "FUN_2a21_198a",
+         "seed": 1, "n": 1, "in": ["src", "shadow"], "out": ["shadow"],
+         "setup": {}},
+        [({"src": [7, 8, 9], "shadow": [0, 0, 0]},
+          {"shadow": [7, 8, 9]})],
+    )
+    text = rust.emit(fx, fn(rust_const="V", rust_elem="i16"))
+    assert "const V: &[([i16; 3], [i16; 3], [i16; 3])] = &[" in text
+    # in.src, in.shadow (before), out.shadow (after) — the third must be the
+    # written value, not a second copy of the second.
+    assert "([7, 8, 9], [0, 0, 0], [7, 8, 9])," in text

@@ -85,9 +85,17 @@ def _col_type(value, elem: str) -> str:
 
 def _emit_tuples(fx: Fixture, fn: FnCfg, indent: str, header: list[str]) -> str:
     """The array-column shape: one tuple element per column, typed."""
-    cols = list(fx.in_cols) + list(fx.out_cols)
+    # Resolve each column from the side it belongs to, not by looking the name
+    # up in the inputs first. A variable that is both an input and an output —
+    # which is most state a routine mutates in place — resolved to its INPUT on
+    # both sides, so every such output column silently echoed its own input.
+    # The fixture then said "output == input", which is vacuously true, and
+    # `run` and `cov` both stayed green because neither reads the emitted text.
+    # A fixture that records nothing while looking complete is the worst thing
+    # this emitter can produce.
+    cols = [(0, c) for c in fx.in_cols] + [(1, c) for c in fx.out_cols]
     first = fx.rows[0]
-    value_of = lambda row, c: (row[0][c] if c in row[0] else row[1][c])
+    value_of = lambda row, col: row[col[0]][col[1]]
     types = ", ".join(_col_type(value_of(first, c), fn.rust_elem) for c in cols)
     # A one-column row is a 1-tuple, which Rust spells with a trailing comma.
     if len(cols) == 1:
