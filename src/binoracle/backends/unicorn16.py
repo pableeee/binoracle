@@ -55,7 +55,46 @@ class Unicorn16Backend:
     def mem_write(self, lin: int, data: bytes) -> None:
         self.uc.mem_write(lin, data)
 
+    def arm_pokes(self, pokes) -> None:
+        """Schedule writes to happen *during* the next call, and every one
+        after it — `(after, lin, nbytes, value)`, `after` in instructions.
+
+        The DOS machine had a timer interrupt writing to DGROUP behind the
+        program's back; a sweep has nothing of the kind, so a routine that
+        spins on a counter it does not itself advance never returns
+        (gaps.md G12). This supplies the missing agent.
+
+        Timed in **executed instructions**, not wall time, so the write lands
+        at the same point on every run and B2's "same seed, same bytes" still
+        holds. `UC_HOOK_CODE` is the hook B8 records as clean in x86-16 —
+        `UC_HOOK_MEM_READ` is the one that corrupts execution, and this must
+        not use it.
+
+        Idempotent per call: the counter is reset by `call`, so a poke armed
+        once fires once per case rather than once per sweep.
+        """
+        from unicorn import UC_HOOK_CODE
+
+        self._pokes = sorted(pokes)
+        if not self._pokes:
+            return
+        count = self._poke_count = [0]
+        uc_self = self
+
+        def at_insn(uc, address, size, user_data):
+            count[0] += 1
+            for after, lin, nbytes, value in uc_self._pokes:
+                if after == count[0]:
+                    uc.mem_write(lin, int(value).to_bytes(nbytes, "little"))
+
+        self._poke_hook = self.uc.hook_add(UC_HOOK_CODE, at_insn)
+
     def call(self, fn: "FnCfg", args: tuple[int, ...] = ()) -> int:
+        # Each case starts the clock again, or the second case in a sweep
+        # would find every poke already spent and behave differently from the
+        # first — a sweep whose rows are not comparable is not a sweep.
+        if getattr(self, "_poke_count", None) is not None:
+            self._poke_count[0] = 0
         return self.abi.call(self, fn, args)
 
     # ---- optional: coverage ------------------------------------------------

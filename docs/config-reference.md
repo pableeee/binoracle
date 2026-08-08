@@ -132,6 +132,7 @@ where the port has one.
 | `ret` | no | `"int"` | How to decode the return value: `"int"` (the accumulator) or `"f32"`/`"f64"` (the x87 stack). |
 | `argtypes` | no | all `"int"` | Parallel to `args`. `"f32"`/`"f64"` entries are passed on the x87 stack, where Watcom puts floats and where a float-taking routine looks. Declared, never inferred from the value. |
 | `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |
+| `poke` | no | none | Scheduled mid-call writes — see below. An array of tables `{ after, var, value }`. |
 
 > **`call` is a claim about the binary, and a wrong one does not announce
 > itself.** Arguments placed where the callee does not look mean it reads
@@ -142,6 +143,51 @@ where the port has one.
 > `watcall32`. Run `binoracle abi <fn>` to determine it from the binary
 > instead of asserting it, or sweep with `--check-abi` to have the
 > contradiction refuse the run. See gaps.md U3.
+
+### `poke` — the timer interrupt a sweep does not have
+
+```toml
+[fn.show_message_box]
+addr = "1001:3db4"
+call = "far-cdecl"
+poke = [{ after = 5000, var = "tick_lo", value = 1 }]
+```
+
+Write `value` into the declared variable `var` after `after` **executed
+instructions**, counted from the entry of each call.
+
+A DOS program shares its machine with a timer interrupt writing into DGROUP
+behind its back. A sweep runs the function alone, so anything that spins
+waiting for a counter it does not itself advance never returns — the sweep
+hits `max_insns` and raises, and the routine is simply unsweepable. That is
+gaps.md **G12**, found on SR2's `show_message_and_wait`, whose three exits are
+all closed under a sweep: it drains its own keyboard and mouse latches one
+call before it waits, and its timeout wants a tick nothing increments.
+
+Three properties, each deliberate:
+
+- **Timed in instructions, not wall time.** Same seed and `n` still give
+  byte-identical output (B2). A wall-clock poke would make fixtures
+  irreproducible, which is the one thing this tool may not do.
+- **Reset per call.** The counter restarts for every case, so a poke fires
+  once per row rather than once per sweep. Without that the first row would
+  see it and no other would, and the rows of a sweep would not be comparable
+  — worse than the poke not working, because it would be *inconsistently*
+  wrong.
+- **`var` is a declared name, never an address** (B4), and an undeclared one
+  raises. So does `after = 0` — a write before the first instruction is an
+  input, and belongs in `in`.
+
+A backend that cannot serve a poke refuses the run rather than ignoring it: a
+declared poke that silently does not happen produces a sweep that looks armed
+and is not.
+
+**A poke is a claim about the machine, not about the function.** It says
+"something outside this routine would have written here by now". Use it for
+what the hardware or another task really did — a tick, an input latch, a DMA
+completion — and not to steer a routine past a branch you find inconvenient.
+The second kind produces a fixture that proves the routine works given a
+world that never existed.
 
 ### `[fn.<name>.emit]`
 

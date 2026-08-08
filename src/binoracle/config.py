@@ -42,6 +42,47 @@ class TargetCfg:
 
 
 @dataclass(frozen=True)
+class Poke:
+    """Write `value` into declared variable `var` after `after` instructions.
+
+    The DOS machine had a timer interrupt; a sweep does not, so a routine that
+    spins on a counter something else advances never returns (gaps.md G12).
+    This is that interrupt, declared — one scheduled write, timed in *executed
+    instructions* rather than wall time, so it lands in the same place on
+    every run and B2 still holds.
+    """
+    after: int
+    var: str
+    value: int
+
+
+def _parse_pokes(fn_name: str, raw) -> list[Poke]:
+    """`poke = [{after = 5000, var = "tick_lo", value = 1}, ...]`."""
+    out = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"[fn.{fn_name}] poke[{i}] must be a table with "
+                             f"`after`, `var` and `value`")
+        missing = [k for k in ("after", "var", "value") if k not in item]
+        if missing:
+            raise ValueError(f"[fn.{fn_name}] poke[{i}] is missing "
+                             f"{', '.join(missing)}")
+        extra = set(item) - {"after", "var", "value"}
+        if extra:
+            # Same reason an unknown bucket raises: a typo that is silently
+            # ignored produces a sweep that looks armed and is not.
+            raise ValueError(f"[fn.{fn_name}] poke[{i}] has unknown key(s) "
+                             f"{', '.join(sorted(extra))}")
+        if int(item["after"]) < 1:
+            raise ValueError(f"[fn.{fn_name}] poke[{i}] `after` must be >= 1; "
+                             f"a poke before the first instruction is just an "
+                             f"input, so declare it in `in` instead")
+        out.append(Poke(int(item["after"]), str(item["var"]),
+                        int(item["value"])))
+    return out
+
+
+@dataclass(frozen=True)
 class FnCfg:
     name: str
     gseg: int                    # Ghidra segment (FUN_<gseg>_<off>)
@@ -58,6 +99,10 @@ class FnCfg:
     # by the ABI. `void` means the reserved `ax` output column is meaningless
     # and asking for it is a config error rather than a zero.
     ret: str = "int"
+    #: Scheduled writes performed mid-call — see `Poke`. Empty for almost
+    #: every function; a routine that waits on a tick cannot be swept without
+    #: one.
+    pokes: tuple["Poke", ...] = ()
     #: Parallel to `arg_names`. "int" (default) means a register or stack
     #: slot; "f32"/"f64" means the x87 stack, which is where Watcom passes
     #: floats and where a float-taking routine looks for them. Declared, not
@@ -302,6 +347,7 @@ def load(path: str | Path) -> Config:
             rust_vis=emit.get("rust_vis", ""),
             rust_scalar_out=bool(emit.get("rust_scalar_out", False)),
             banner=emit.get("banner"),
+            pokes=tuple(_parse_pokes(name, f_.get("poke", []))),
         )
 
     m = doc.get("map", {})

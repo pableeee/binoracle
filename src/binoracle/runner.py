@@ -109,6 +109,27 @@ class Runner:
         self.gen = load_generator(self.fn.generator) if self.fn.generator else None
         self._apply = getattr(self.gen, "apply", None)
 
+        # Scheduled mid-call writes (G12). Resolved to linear addresses here
+        # rather than in the backend, because `poke.var` is a declared name
+        # and B4 says nothing below `StateMap` does address arithmetic.
+        if self.fn.pokes:
+            arm = getattr(self.backend, "arm_pokes", None)
+            if arm is None:
+                raise ValueError(
+                    f"[fn.{fn_name}] declares poke(s), which this backend "
+                    f"({type(self.backend).__name__}) cannot serve. Declaring "
+                    f"one and having it silently not happen would produce a "
+                    f"sweep that looks armed and is not.")
+            resolved = []
+            for pk in self.fn.pokes:
+                v = self.state.var(pk.var)      # raises if undeclared
+                if v.ty.dims:
+                    raise ValueError(
+                        f"[fn.{fn_name}] poke targets {pk.var!r}, which is an "
+                        f"array; poke a scalar, or declare the element.")
+                resolved.append((pk.after, v.lin, v.ty.elem_size, pk.value))
+            arm(resolved)
+
         self.setup_data: dict[str, Any] = {}
         if self.gen is not None and hasattr(self.gen, "setup"):
             self.setup_data = self.gen.setup(self.mem) or {}

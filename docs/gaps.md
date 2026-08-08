@@ -746,7 +746,7 @@ the denominator). That is the opposite of the cherry-picked-denominator
 failure mode and the same lesson from the other end — a number that moves
 when only the measurement changed has to say so.
 
-### G12 — Nothing can advance time inside a sweep — 🔴 open
+### G12 — Nothing can advance time inside a sweep — 🟡 capability landed (2026-08-08)
 
 Found 2026-08-08 by the agent that tried to sweep `show_message_and_wait`
 (`FUN_1000_3dc4` — the same 29 bytes as `show_message_box`, `FUN_1001_3db4`).
@@ -781,6 +781,27 @@ Rejected on the way: patching a `retf` over `frame_dwell_delay`. It is reached
 by `push cs ; call`, so there is no vector slot to stub, and stubbing the
 dwell deletes the behaviour the routine is named for — a fixture that proves
 the wait works by removing the wait proves nothing.
+
+**Landed the same day: `poke`.** `[fn.<name>].poke = [{ after, var, value }]`
+writes a declared variable after N *executed* instructions — timed in
+instructions rather than wall time so B2 survives, reset per call so a poke
+fires once per row, refused by any backend that cannot serve it rather than
+silently skipped. Documented in `config-reference.md`.
+
+**Not closed, because nothing has swept with it yet.** The capability exists
+and is tested against the synthetic adder — poke `b` after instruction 1 and
+the sum changes; poke it after instruction 3 and it does not, which is what
+proves the *timing* rather than merely the write. What would close this entry
+is `show_message_and_wait` actually running to completion with a tick poke and
+a fixture landing. The parked generator in sr2pc's `oracle-out/parked/` is the
+thing to point at it.
+
+One caution worth keeping with the feature rather than in a commit message: a
+poke is a claim about the *machine*, not about the function — "something
+outside this routine would have written here by now". Aimed at a tick or an
+input latch it reproduces the world the code ran in. Aimed at a branch that is
+merely inconvenient it manufactures a world that never existed, and the
+fixture then proves the routine works given that world.
 
 ### G-struct — A generator cannot ask the tool to lay out a structure — ✅ closed as unnecessary (2026-08-07)
 
