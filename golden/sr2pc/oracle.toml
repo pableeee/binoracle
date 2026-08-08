@@ -661,6 +661,99 @@ c_ip = "ds:0xfeea:u16"   # the near call's return offset: which call site ran.
 #   0x1a21  the restore blit ran
 blit_cs = "ds:0xfebc:u16"
 
+
+# --- show_message_and_wait (FUN_1000_3dc4) and the dwell it calls ----------
+# The 20-slot far video-driver jump table at DS:0xa0ae. `a0ba_off`/`a0ba_seg`
+# (declared for credit_bankroll) and `a0de_off`/`a0de_seg` (draw_line_clipped)
+# are slots of THIS array; a generator that writes all three must keep them
+# consistent. Above DGROUP's file-backed portion, so 0000:0000 in the raw
+# image, and a sweep that leaves it there executes the interrupt vector table.
+vid_table = "ds:0xa0ae:u16[40]"
+
+# The frame dwell deadline: one 32-bit BIOS-tick value, its armed flag, and
+# the slot the poll parks whatever ended it in. `frame_dwell_delay`
+# (1000:3d90) sets 0x1f3a/0x1f3c to `tick + *0x1f4a`, arms 0x1f3e, polls, and
+# zeroes all three at 1000:3db5..3dc0 — which is why show_message_and_wait
+# saves and restores the pair around the call. Declared as two words rather
+# than one i32 because the routine copies them as two words ([bp-4]/[bp-2]).
+dwell_lo = "ds:0x1f3a:u16"
+dwell_hi = "ds:0x1f3c:i16"
+dwell_armed = "ds:0x1f3e:u16"
+key_result = "ds:0x1f40:u16"
+# The dwell length. Image value 350. Signed: 1000:3d96 `cdq` sign-extends it
+# before adding it to the tick.
+dwell_ticks = "ds:0x1f4a:i16"
+# The BIOS tick pair, read at 1000:1d1e / 1d41 / 1ef4 / 1ff1. NOTHING in the
+# image advances it — no INT 8 handler runs under the emulator — which is
+# why the poll's timeout arm is unreachable.
+clock_lo = "ds:0x1f66:u16"
+clock_hi = "ds:0x1f68:i16"
+
+# The byte the keyboard ISR leaves for `get_key` (1000:3178, which reads it
+# and zeroes it). NOT an independent latch in the general case: DS:0x3b6e is
+# the base of a per-scancode table that FUN_1000_1c6c indexes, and 0x3bd7 is
+# 0x3b6e + 0x69 — declared here as the single byte get_key reads, which is
+# an observation about that routine, not a claim about the table (B9).
+key_latch = "ds:0x3bd7:u8"
+# The mouse button edge latches, set by the mouse ISR and cleared at
+# 1000:172b / 1000:172e.
+"3b3e" = "ds:0x3b3e:u8"
+"3b3f" = "ds:0x3b3f:u8"
+
+# The UI element stack. `draw_ui_element` writes the id at [bx-0x478c] with
+# bx = 2*DS:0xb87c, and 0x10000-0x478c = 0xb874, so the array is based there
+# and 0xb87c is its depth. 8 entries is a sweep-sized window, not a measured
+# bound: nothing in the image states the array's length.
+# CORRECTED from the parked draft's u16[8]. DS:0xb87c (index 4 of an
+# 8-word array) is the DEPTH, and DS:0xb87e/0xb880/0xb882/0xb884 are the
+# current element's hit rectangle — written by draw_ui_element at
+# 2a21:4bc4..4bd0 and read by the poll at 1000:1f91..1fa4. Four words is
+# the largest length that does not overlap the depth; nothing in the image
+# states the real stack bound.
+elem_stack = "ds:0xb874:u16[4]"
+elem_sp = "ds:0xb87c:u16"
+# The live message-box template record pointer, written at 2a21:25f6:
+# 0x1e46 + 0x12 * (layout class read from DS:0x11ea + 6*msgId).
+elem_cur = "ds:0x881a:u16"
+
+# draw_text_message's saved-background far pointer (2a21:2590 tests it,
+# 2a21:2621 re-takes it). Non-null routes the free at 2a21:2599.
+"1e7c" = "ds:0x1e7c:u16"
+"1e7e" = "ds:0x1e7e:u16"
+# The cursor / destination bitmap far pointers saved and restored around the
+# box draw. Held null so the reads are the same mapped memory on every case.
+# ad10 = "ds:0xad10:u16"    # ALREADY DECLARED in oracle.toml, identically. Do not paste.
+# ad12 = "ds:0xad12:u16"    # ALREADY DECLARED in oracle.toml, identically. Do not paste.
+ad0c = "ds:0xad0c:u16"
+ad0e = "ds:0xad0e:u16"
+# The recolour mask read at 2a21:a9cb (`not ax; and ax,[bx+8]`). 0xffff sends
+# blit_sprite_clipped down its no-recolour arm, away from a second heap
+# allocation this sweep has no reason to model.
+# ad24 = "ds:0xad24:u16"    # ALREADY DECLARED in oracle.toml, identically. Do not paste.
+# Source of the 5-byte block draw_text_message copies to DS:0xad28 (2a21:2655,
+# `lea si,[bx+0x46]` with bx = [0x9dc6]). Parked in scratch DGROUP.
+"9dc6" = "ds:0x9dc6:u16"
+
+# Far base of the sprite heap (`heap_pool_alloc`, 2a21:99d2). The pool-2 arm
+# carves downward from the watermark array at DS:0xb7ec indexed by DS:0xa7d8
+# — both already declared (`pool2_depth`, `b864`).
+"95f2" = "ds:0x95f2:u16"
+"95f4" = "ds:0x95f4:u16"
+
+# Poll-loop environment, all pinned at played-game values by setup() and
+# deliberately given no fixture column — they are held constant, so a column
+# would read as a second independently varying switch. Declared so probe stops
+# calling them undeclared and so setup() can hold them.
+"881c" = "ds:0x881c:u8"    # "the mouse moved" latch
+"1f4c" = "ds:0x1f4c:u16"   # set to 1 by draw_text_message (2a21:2721); it is
+                           # what makes the poll's click arm skip the element
+                           # hit test entirely at 1000:1e8b
+"1f60" = "ds:0x1f60:u8"    # is a mouse driver installed
+"5300" = "ds:0x5300:u16"
+"5304" = "ds:0x5304:u16"
+a2b2 = "ds:0xa2b2:u16"
+"20ea" = "ds:0x20ea:i16"   # -2 routes 1000:1d5d into the attract-mode robot
+
 # ---------------------------------------------------------------------------
 
 # 
@@ -2424,3 +2517,86 @@ out = [
 rust_const = "MOUSE_CURSOR_STATE_VECTORS"
 rust_elem = "i32"
 rust_vis = "pub(super)"
+
+# ---------------------------------------------------------------------------
+# FUN_1000_3dc4 — `show_message_and_wait`: the reusable modal dialog, 23
+# callers, the second most depended-upon unported routine in the image. Also
+# spelled FUN_1001_3db4 in sr2pc: a segment step of 1 is an offset step of
+# 0x10 and 0x1001*0x10 + 0x3db4 == 0x1000*0x10 + 0x3dc4, so they are ONE
+# routine, not two.
+#
+#     dwell = *(i32 *)DS:0x1f3a
+#     draw_text_message(msgId)      2a21:2530  far
+#     draw_ui_element(6)            2a21:4b96  far
+#     frame_dwell_delay(*DS:0x1f4a) 1000:3d90  push cs; call   <-- WAITS
+#     end_element_draw()            2a21:27d2  far
+#     pop_ui_element(1)             2a21:4cac  far
+#     *(i32 *)DS:0x1f3a = dwell
+#
+# `call = "far-cdecl"` is settled by the RETURN (1000:3e17 `retf`) and by the
+# frame: `push bp; mov bp,sp` then `[bp+6]`, which is the first argument of a
+# far frame (bp+0 saved bp, +2 ip, +4 cs). `binoracle abi` still cannot
+# confirm it — now that the sweep terminates it runs, but reports
+# `no-arguments` (see NOTES.md, "a second, smaller tool finding"), so the
+# convention rests on the listing plus `probe`: the only stack read in the
+# routine's own 29 instructions is `[bp+6]`, at 1000:3dd7.
+#
+# ONE argument. All 23 callers push exactly one word.
+#
+# `ax` is NOT a return value — this routine returns void. It is `dwell_lo`,
+# left in the accumulator by the last `mov` of the restore at 1000:3e07. It
+# earns its column because it makes the restore observable a second way
+# (162 of 243 rows carry a non-zero one).
+#
+# THE POKE. Without it every row stalls at 1000:1e5c after 2,000,000
+# instructions: the routine drains its own keyboard and mouse latches via
+# draw_ui_element(6) -> FUN_1000_1718 one call before it waits, and the only
+# remaining exit needs the BIOS tick at DS:0x1f66/0x1f68 to advance, which
+# nothing under the emulator does. This is the timer interrupt the DOS
+# machine had — a claim about the machine, not about the routine. `setup()`
+# pins the tick origin at 0, so 2000 is an absolute tick, and it sits between
+# the dwell deadline (<= 1999 on every row) and the poll's own 30000-tick
+# backstop at 1000:3dac — so the wait ends on the dwell arm (1000:1f09), the
+# way it ends in the game. `after = 6000` clears the last tick read that
+# could be corrupted (measured: 3590 fails, 3591 works) with 1.7x headroom;
+# the emitted fixture is byte-identical for every `after` in [3591, 200000].
+#
+# No `[fn.*.emit]` block: `elem_stack` is an array column so `rust_scalar_out`
+# could not apply, and there is nothing in the port to emit a fixture for —
+# `sr2-sdl/src/challenge.rs` names this address once, in a doc comment on
+# `ChallengeState::Msg { text: String }`. The port models the dialog as a
+# state-machine variant carrying an already-rendered String: there is no
+# `show_message_and_wait(id)` to compare against and no message-id table in
+# the port at all. The fixture is the specification the port does not yet
+# have; add the emit block when there is a function to point `diff` at.
+
+[fn.show_message_and_wait]
+addr = "1000:3dc4"
+call = "far-cdecl"
+generator = "generators/show_message_and_wait.py"
+args = ["msg_id"]
+poke = [{ after = 6000, var = "clock_lo", value = 2000 }]
+in = [
+    "msg_id",
+    "dwell_ticks", "dwell_lo", "dwell_hi",
+    "elem_sp",
+    "b7ae", "ad26", "1e7c", "1e7e",
+    "key_latch", "3b3e",
+]
+# Read `out` in this order: the accumulator (= the restored dwell_lo), the one
+# thing msg_id actually selects, the deadline round trip (must equal `in`),
+# the element-stack balance, the four sentinels that must come back zero, and
+# the saved-background pair, which is released and nulled on 121 of 243 rows.
+# NOTE the parked draft claimed that clear is the negative arm's alone. It is
+# not: MEASURED, 60 of 60 positive rows with a non-null background clear it
+# too, so it does not discriminate on the sign of msg_id. It is kept because
+# "always release the saved background" is a real invariant, not because it
+# separates the signs.
+out = [
+    "ax:i16",
+    "elem_cur",
+    "dwell_lo", "dwell_hi", "dwell_armed", "key_result",
+    "elem_sp", "elem_stack",
+    "key_latch", "3b3e", "3b3f", "1f4c",
+    "1e7c", "1e7e",
+]

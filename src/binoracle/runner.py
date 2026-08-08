@@ -127,7 +127,15 @@ class Runner:
                     raise ValueError(
                         f"[fn.{fn_name}] poke targets {pk.var!r}, which is an "
                         f"array; poke a scalar, or declare the element.")
-                resolved.append((pk.after, v.lin, v.ty.elem_size, pk.value))
+                # Wrap to the declared width the way `state` does when it
+                # writes: a poke into an `i16` may legitimately be negative,
+                # and passing it through raw dies with a bare
+                # `OverflowError: can't convert negative int to unsigned`
+                # from `int.to_bytes` — an error about Python, not about the
+                # config. Found by the feature's first real user.
+                width = v.ty.elem_size
+                resolved.append((pk.after, v.lin, width,
+                                 pk.value & ((1 << (8 * width)) - 1)))
             arm(resolved)
 
         self.setup_data: dict[str, Any] = {}

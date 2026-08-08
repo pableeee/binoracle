@@ -811,7 +811,7 @@ the denominator). That is the opposite of the cherry-picked-denominator
 failure mode and the same lesson from the other end — a number that moves
 when only the measurement changed has to say so.
 
-### G12 — Nothing can advance time inside a sweep — 🟡 capability landed (2026-08-08)
+### G12 — Nothing can advance time inside a sweep — ✅ closed (2026-08-08)
 
 Found 2026-08-08 by the agent that tried to sweep `show_message_and_wait`
 (`FUN_1000_3dc4` — the same 29 bytes as `show_message_box`, `FUN_1001_3db4`).
@@ -853,13 +853,37 @@ instructions rather than wall time so B2 survives, reset per call so a poke
 fires once per row, refused by any backend that cannot serve it rather than
 silently skipped. Documented in `config-reference.md`.
 
-**Not closed, because nothing has swept with it yet.** The capability exists
-and is tested against the synthetic adder — poke `b` after instruction 1 and
-the sum changes; poke it after instruction 3 and it does not, which is what
-proves the *timing* rather than merely the write. What would close this entry
-is `show_message_and_wait` actually running to completion with a tick poke and
-a fixture landing. The parked generator in sr2pc's `oracle-out/parked/` is the
-thing to point at it.
+**Closed the same day it landed.** `show_message_and_wait` sweeps 243 rows at
+29/29 instructions with `poke = [{ after = 6000, var = "clock_lo", value = 2000 }]`
+and the tick origin pinned to zero.
+
+**And the way it nearly closed wrong is the lesson.** The first poke set the
+tick to 131072 and produced a *fully green* sweep — 243 rows, 100% coverage,
+no faults — while modelling the wrong exit entirely. 131072 is past the
+poll's own 30,000-tick backstop at `1000:3dac`, so every row left through
+`1000:200a` having waited 27 emulated minutes and never touched the dwell it
+was supposed to be waiting on. Nothing in the fixture could say so: from
+outside the routine the two exits are indistinguishable, because
+`frame_dwell_delay` discards the poll's return and zeroes the deadline
+either way, and `value = 2001`, `29999` and `40000` all emit byte-identical
+rows. It was caught only by sweeping `poll_input_with_timeout` *directly* and
+running `cov` on it, where `1000:1f09` sat in the never-reached list.
+
+So: **a poke's value is as much a modelling claim as its address**, and a
+green sweep is not evidence that the claim is right. 2000 sits between the
+dwell deadline (≤1999) and the backstop, so the wait ends the way it ends in
+the game.
+
+`after = 6000` is on a plateau rather than tuned — bisected at 3590 fails /
+3591 works, byte-identical for every value in [3591, 200000]. The binding
+constraint is not the deadline computation (≤3577) but the poll re-reading
+the tick for its already-expired flag (≤3590), which is the second doc gap the
+first user found: `after` must clear the **last** read of the poked variable,
+not the first. Too early always stalls loudly and never answers wrongly.
+
+One defect, fixed on report: a negative value on a signed declared variable
+died with a bare `OverflowError` from `int.to_bytes`, because the poke path
+did not wrap to the declared width the way every other write does.
 
 One caution worth keeping with the feature rather than in a commit message: a
 poke is a claim about the *machine*, not about the function — "something

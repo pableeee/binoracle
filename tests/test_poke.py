@@ -110,3 +110,17 @@ def test_declaring_no_poke_changes_nothing(synthetic_project):
     """The feature is inert unless asked for — no hook, no counter."""
     r = Runner(config.load(synthetic_project), "add")
     assert r.eval({"a": 7, "b": 3})["sum"] == 10
+
+
+def test_a_negative_value_pokes_the_declared_width(synthetic_project):
+    """`b` is `u16` but a poke may name a signed variable and a real value.
+
+    Passing the int through raw reaches `int.to_bytes` and dies with
+    `OverflowError: can't convert negative int to unsigned` — an error about
+    Python rather than about the config. `state` already wraps to the
+    declared width on every write; the poke path did not.
+
+    -1 into the adder's `b` is 0xFFFF, so the sum wraps: 7 + 65535 mod 2^16.
+    """
+    r = poked(synthetic_project, after=1, value=-1)
+    assert r.eval({"a": 7, "b": 3})["sum"] == 6
