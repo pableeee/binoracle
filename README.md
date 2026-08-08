@@ -40,6 +40,12 @@ reverse-engineering / native port):
   code over **5000 fresh cases per function** — far beyond the 240 vectors
   its committed fixtures hold — and a deliberately injected off-by-one was
   caught and shrunk to a case that explains itself.
+* On sr2pc's binary, `cov`/`map`'s static walk now follows the Borland switch
+  (`jmp word ptr cs:[reg + disp]`) in every placement seen so far — at the
+  displacement, biased, or inline with no guard at all — and refuses the rest
+  whole rather than trusting part of a table: indirect jumps followed 4 → 11
+  of 15, declined 15 → 8, with every remaining decline named as a shape this
+  resolver does not attempt ([roadmap M11](docs/roadmap.md), [gaps G10](docs/gaps.md)).
 
 | Area | State |
 |---|---|
@@ -48,11 +54,12 @@ reverse-engineering / native port):
 | Named state (structs, words, arrays + elements, signed views) | ✅ working |
 | Sweeps → JSONL fixtures → Rust const emitter | ✅ working |
 | `diff` / `shrink` against a live port shim | ✅ working ([protocol](docs/shim-protocol.md)) |
-| Basic-block sweep coverage (`cov`) | ✅ working |
+| Basic-block sweep coverage (`cov`), incl. Borland jump-table following | ✅ working — 11 of 15 indirect jumps followed on sr2pc; the rest are counted, not dropped ([gaps](docs/gaps.md) G10/G13) |
 | State read/write tracing (`probe`) | ✅ working |
 | Calling-convention determination (`abi`) | ✅ working |
 | Whole-binary atlas (`map`) | ✅ working |
 | Verified-byte share + CI baseline (`verified`) | ✅ working |
+| Scheduled mid-call writes (`poke`), for state a sweep can't otherwise advance | ✅ working ([config](docs/config-reference.md#poke--the-timer-interrupt-a-sweep-does-not-have)) |
 | Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
 | Float state, arguments, returns (f32/f64) | ✅ working — bit-exact end to end; x87 arithmetic measured against silicon, and the instructions that disagree are refused rather than recorded ([gaps](docs/gaps.md)) |
 

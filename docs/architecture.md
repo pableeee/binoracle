@@ -226,9 +226,31 @@ answer. A future reference-build backend would report through the same
 The static half (`cov.discover`) is a capstone worklist disassembly from the
 entry point — no Ghidra export, so no second source of truth to keep in sync.
 Calls are not followed: a callee is its own function, and sweeping it is a
-separate question (give it its own `[fn.…]` entry). Indirect branches cannot
-be resolved statically, so they are counted and reported rather than dropped
-— the denominator has to be honest or the percentage is worse than useless.
+separate question (give it its own `[fn.…]` entry).
+
+**Indirect branches are followed where the shape allows it, and counted where
+it does not.** `jump_table_targets` (`cov.py`) recognises the Borland
+`jmp word ptr cs:[reg + disp]` switch and tries three placements for the
+table in order — at the displacement, biased when a `ja`/`jae`-style guard's
+default arm marks where the table ends (the switch's lowest case need not be
+zero), and inline immediately after the jump when there is no guard to derive
+a bias from. The entry count itself is not always the guard's bound read
+literally: it can count already-doubled index units rather than cases (a
+`cmp` with no `shl` between it and the jump), and when there is no guard at
+all — an index computed from a byte with no comparison in it — the table's
+end is still the function's own entry point, which the walk already knows.
+Every candidate is checked twice before it is trusted: every entry must land
+within `_TABLE_REACH` of the table (an "arm" on the far side of the segment
+is code read as an offset) and every entry must decode; a table with even one
+bad entry is refused **whole**, and the refusal names how many entries failed
+and which ones, not just the first — a table that is mostly right and a table
+that was never one look identical if only the first failure is reported.
+`jmp` through a frame slot (`[bp-8]`) is diagnosed separately: it is a
+computed target, not a missing table, and no amount of table-following
+resolves it. What remains genuinely unresolved — a jump through a bare
+register, or a table shape not yet seen — is counted and reported rather
+than dropped, because the denominator has to be honest or the percentage is
+worse than useless (`docs/gaps.md` G10).
 
 ## Growth axes (in intended order of arrival)
 

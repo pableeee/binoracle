@@ -498,6 +498,48 @@ Policy, now enforced: `[tolerance]` is honoured by `diff` and never consulted
 by `emit`. B1 and B2 stay stated in bytes; the slack lives only where the
 80-vs-64-bit mismatch between a 1990s binary and a modern port is structural.
 
+## M11 — following the Borland switch ✅ (2026-08-08)
+
+`cov`'s static walk could not cross an indirect jump, so every function
+behind one measured its coverage against a CFG missing an unknown number of
+blocks — and `map`'s call graph and claimed-bytes figure inherited the same
+blind spot for the same reason (`docs/gaps.md` G10). SR2 alone had fifteen
+such jumps.
+
+**Exit criterion — met.** `jump_table_targets` (`cov.py`) resolves the
+Borland `jmp word ptr cs:[reg + disp]` shape and is wired into both `cov` and
+`atlas`'s call-graph walk. On SR2: **indirect jumps followed 4 → 11 of 15,
+declined 15 → 8** (of the 8 left, three are frame-slot jumps and four are
+register-indirect dispatches — shapes this resolver does not attempt, not
+tables it reads wrong), and two whole functions went from an 8-block/44-
+instruction stub to their real 141 blocks / 410 instructions each.
+
+Four sub-problems, each closed by reading actual bytes rather than
+generalizing from the first table found:
+
+* **G10 (placement).** The table's base is not always the jump's
+  displacement — a switch whose lowest case isn't zero folds the bias into
+  the displacement, and Borland also emits some tables inline with no guard
+  to derive a bias from at all. Three placement candidates, tried in a fixed
+  order so the tables that already resolved keep resolving the same way.
+* **G11 (double-counting).** A citation in port source and an address the
+  atlas discovered can name the same byte under two segment spellings (a
+  segment step of 1 is an offset step of 0x10); only one was being counted.
+  Cost sr2pc four functions that were finished and read as `unported`.
+* **G12 (time).** `show_message_and_wait`'s dwell loop cannot exit inside a
+  sweep because nothing advances the tick it polls. Closed with `poke`, a
+  scheduled mid-call write through the already-clean `UC_HOOK_CODE` path —
+  the emulator's substitute for the timer interrupt DOS actually had.
+* **G13 (open).** One arm of `1001:51dc` is provably placed but is not an
+  instruction boundary under the natural decode. Recorded with the bytes and
+  what would settle it rather than guessed at.
+
+The decode gate that refuses a bad table used to report only the first
+failing entry, which reads identically whether one entry in nine is wrong or
+all nine are — the two are different diagnoses (a misplaced count vs. never a
+table) and cost real time to tell apart by hand. It now reports how many
+entries failed and names up to four.
+
 ## Beyond (unscheduled, in likely order)
 
 The capability gaps below are enumerated with their closure criteria in
