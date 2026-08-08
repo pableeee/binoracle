@@ -528,6 +528,36 @@ c434 = "ds:0xc434:u16"   # above poly_out (0xc3f4 + 64)
 c4f0 = "ds:0xc4f0:u16"   # below out_n
 c4f6 = "ds:0xc4f6:u16"   # above out_n
 
+
+# --- string_pixel_width's string buffer (FUN_2a21_1954) --------------------
+# The argument is a NEAR pointer to caller memory: at every one of the nine
+# call sites it is either a caller stack local (`draw_text_clipped_to_width`
+# hands over the caption it is chopping) or a static message string. There is
+# no fixed address to model, so this is a scratch object on exactly the
+# reasoning [struct.fit], [struct.rect] and clip_poly's `poly_in` are — near
+# pointers in a small-model 16-bit program are plain DGROUP offsets, so a
+# declared scratch buffer is an exact stand-in for the caller's local, and the
+# argument is that buffer's offset.
+#
+# 0xc600..0xc62b is clear of everything already declared: [struct.fit]
+# 0xc000..0xc050, [struct.rect]/[struct.src_desc]/[struct.dst_desc]
+# 0xc100..0xc151, roll_x/roll_y 0xc160..0xc163, pal_src 0xc200..0xc210,
+# clip_poly's 0xc2f0..0xc4f6; above the highest global the atlas has observed
+# (ds:0xbc4c); below [struct.carobj] at 0xd000; and far below the frame this
+# call builds (sp = 0xff00). Checked by grepping every `ds:0x[b-f]...` in the
+# file. NONE of these offsets names anything in the image (B9).
+#
+# 40 bytes so the accumulator's width is provable: 39 characters of advance 7
+# sum to 273, past 255, which an 8-bit accumulator cannot hold.
+str_buf = "ds:0xc602:u8[40]"
+
+# Guard words either side of the buffer, declared ONLY so the sweep can prove
+# the write set is empty. Named by DGROUP offset (B9). Both are in `in` AND
+# `out` — "untouched" is unobservable unless a value was there first.
+# (`probe` agrees from the other direction: 0 DGROUP addresses touched.)
+c600 = "ds:0xc600:u16"   # below str_buf
+c62a = "ds:0xc62a:u16"   # above str_buf (0xc602 + 40)
+
 # 
 
 # ---------------------------------------------------------------------------
@@ -2210,3 +2240,53 @@ out = [
     "c2f0", "c314", "c3f0", "c434", "c4f0", "c4f6",
     "7e10", "7e1a",
 ]
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_1954 — `string_pixel_width(s)`: sum the proportional font's
+# advances over a NUL-terminated string. 27 instructions, 4 blocks, 9 callers,
+# and no memory writes at all.
+#
+# Per character `c` it adds the byte at `0x26e6:[c*9 - 0x11a]` — byte 0 of the
+# nine-byte glyph record, the pen step. `0x26e60 - 0x11a` is load-module
+# `0x26d46`, which is where the port's `sr2-sdl/src/font.rs` bases its own
+# decode of the same table. The accumulator is `cx`, sixteen bits, and the
+# return is `ax = cx`.
+#
+# `0x26e6` is the RUNTIME segment; Ghidra spells it `36e6` (ghidra_base adds
+# 0x1000). It is a segment constant in the instruction stream, not a global,
+# so there is nothing to declare for it.
+#
+# `far-cdecl` is settled by the `retf` at 2a21:1988 and confirmed by `abi`:
+# "stack arguments, above the return address: +0x4", one word, evidence
+# stack16, 4/4 blocks reached.
+#
+# The sign extension at 2a21:1969 is `cbw` (0x98, ONE byte — the next
+# instruction is at 2a21:196a), not the `cwde` capstone renders in 16-bit
+# mode, which is the two-byte 0x66-prefixed form. B10: the size is structure,
+# the mnemonic is a rendering. So a character byte >= 0x80 is a NEGATIVE index
+# and the routine reads the 0x26e6 segment just under 64 KB up. That is real
+# behaviour, it faults nothing, and the k5/k6/k7 families record it.
+#
+# `ax` is declared u16: the routine returns a width, and `cx` accumulates
+# unsigned bytes.
+[fn.string_pixel_width]
+addr = "2a21:1954"
+call = "far-cdecl"
+generator = "generators/string_pixel_width.py"
+args = ["str_ptr"]
+in = ["kind", "str_buf", "c600", "c62a"]
+out = ["ax:u16", "c600", "c62a"]
+
+# `str_buf` is deliberately NOT in `out`. clip_poly reads its input list back
+# because clip_poly stores; this routine's only memory writes are the two
+# pushes in its prologue, so its write set is empty by construction (and
+# `probe` measures it as empty). The two guards are the dynamic confirmation;
+# forty echo columns would add nothing to them.
+
+# OPTIONAL — only if sr2pc wants a Rust fixture emitted. Every value fits i16:
+# the largest width the sweep produces is well under 32767 (39 characters
+# times the largest byte reachable, 255, is 9945).
+[fn.string_pixel_width.emit]
+rust_const = "STRING_WIDTH_VECTORS"
+rust_elem = "i16"
+rust_vis = "pub(super)"
