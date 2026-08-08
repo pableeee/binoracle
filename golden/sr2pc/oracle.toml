@@ -245,6 +245,48 @@ ad26 = "ds:0xad26:u16"
 # and re-read mid-flight at 2a21:1843 — so it is one input, not two.
 ad20 = "ds:0xad20:u8"
 
+# --- the EGA palette-register shadow (FUN_2a21_198a) ------------------------
+# DS:0x1da6 is the live shadow: 16 register values plus the overscan byte at
+# +0x10. The two authored tables the game installs over it sit just above and
+# are declared so a generator reads them off the image rather than restating
+# the port's constants.
+pal_shadow = "ds:0x1da6:u8[17]"   # the destination — 16 regs + overscan
+pal_menu = "ds:0x1dda:u8[17]"     # PAL_REGS_MENU in the port
+pal_road = "ds:0x1dc8:u8[17]"     # PAL_REGS_ROAD in the port
+# One byte either side, to pin the copy at exactly 17 bytes rather than
+# trusting the loop bound read off the disassembly.
+pal_under = "ds:0x1da5:u8"
+pal_over = "ds:0x1db7:u8"
+# Scratch source table. No offset in the image names one: real callers pass
+# either an authored table above or a caller's stack local, and SS == DS here,
+# so a plain DGROUP buffer is the same kind of near pointer. 0xc200 is above
+# every global the atlas has seen (ds:bc4c), on [struct.fit]'s reasoning.
+pal_src = "ds:0xc200:u8[17]"
+
+# --- the LIB sprite loader (FUN_2a21_6b04) ----------------------------------
+# Segment of the runtime sprite-record table. Set by the linker in the image
+# (0x3726); read, never written. The generator asks for it rather than
+# hard-coding the segment when it builds a record's data pointer.
+libdir_seg = "ds:0x86e2:u16"
+# The static bump arena `alloc_bitmap` uses when the pool selector is -1:
+# a far base and a cursor that it advances by the allocation size.
+arena_base_off = "ds:0x9e6c:u16"
+arena_base_seg = "ds:0x9e6e:u16"
+arena_cur = "ds:0x79e0:u16"
+# Planar video driver constants. `plane_count` multiplies the plane size
+# (4 on EGA/VGA); `ad20` (already declared above) is the pixels-per-byte
+# shift. Both are zero in the image — the driver installs them at init.
+plane_count = "ds:0xad1e:u16"
+# The mouse cursor `decode_lib_sprite` hides around the decode
+# (`FUN_2a21_2d90`, called with -4 then -2 at 2a21:6845 / 2a21:6ab2): the
+# clamped hot spot and the nesting depth. Declared so `probe` stops calling
+# them undeclared, and deliberately absent from `in`/`out` — they are read and
+# bumped on every case from their image values (0x9e, 0x80, depth 1) and
+# cannot reach the bitmap.
+mouse_x = "ds:0x3b32:i16"
+mouse_y = "ds:0x3b34:i16"
+mouse_depth = "ds:0x3b3b:u8"
+
 # ---------------------------------------------------------------------------
 # FUN_1001_cb98 — the other car's per-frame powertrain/throttle controller.
 [fn.powertrain_step]
@@ -873,6 +915,79 @@ out = [
 rust_const = "CLIP_VECTORS"
 rust_elem = "i16"
 rust_vis = "pub(super)"
+
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_198a — `install_palette_table(table)`. Far, one near pointer, ten
+# callers, 18 instructions, one loop. It copies 17 bytes over the shadow at
+# DS:0x1da6 and does nothing else — no INT 10h, no int86x, no host call at
+# all. Pushing the shadow at the hardware is a different routine's job, which
+# is why this one is sweepable when most of its neighbours are not.
+#
+# `pal_shadow` is both an input and an output, which is the honest declaration
+# for a routine that overwrites a buffer in place. It needs no second name:
+# the emitter reads each column from the side it was declared on.
+[fn.install_palette_table]
+addr = "2a21:198a"
+call = "far-cdecl"
+generator = "generators/install_palette_table.py"
+args = ["table"]
+in = ["pal_src", "pal_shadow"]
+out = ["pal_shadow", "pal_under", "pal_over"]
+
+[fn.install_palette_table.emit]
+rust_const = "INSTALL_PALETTE_VECTORS"
+rust_elem = "u8"
+rust_vis = "pub(super)"
+
+
+# ---------------------------------------------------------------------------
+# FUN_2a21_6b04 — `load_lib_sprite(id, pool)`, the LIB sprite loader.
+#
+# NO `[…emit]` BLOCK, DELIBERATELY. The port replaces this routine wholesale:
+# `sr2_data::lib_archive` walks a LIB *file* and returns a `Sprite`, with no
+# runtime record table, no heap pool, no bitmap descriptor and no resource-id
+# namespace. Of the four things a sweep of it records, exactly one — the
+# decoded pixels — has anything on the port's side to compare against. Naming
+# a const here would promise a fixture nobody can consume, which `verified`
+# would then correctly report as unkept.
+#
+# It is declared anyway, because the sweep is worth having without a consumer:
+# the ground truth is recorded and reproducible, and whoever ports the loader
+# inherits an oracle instead of starting one. The expensive knowledge is in
+# the generator's docstring — the runtime record layout, which is NOT the
+# on-disk layout the port parses (the loader seeks to file offset 2 and reads
+# 0x1c bytes per record, two bytes past where the port starts each one), and
+# the compressed buffer's 0xBC framing.
+[region.libdir]
+seg = 0x3726
+
+# Scratch for the sprite buffers. It cannot live in the directory's segment:
+# the record table runs to 0x2794 at the last LIB3 index and the course arrays
+# start at 0x27b6, so there is no room between them, and everything above the
+# arrays aliases DGROUP. 0x50000 is mapped, above the stack and used by
+# nothing else in the image.
+[region.scratch]
+seg = 0x5000
+
+# The bitmap `alloc_bitmap` hands back, parked at the arena base so it lands
+# at a fixed address on every case: an 18-byte descriptor (the one
+# `clip_blit_rect` reads height and stride out of) followed by the decoded
+# planes at +0x12.
+[struct.bmp]
+base = "scratch:0x0100"
+
+[struct.bmp.fields]
+hdr = "0x00:u16[9]"
+px = "0x12:u8[96]"
+
+[fn.load_lib_sprite]
+addr = "2a21:6b04"
+call = "far-cdecl"
+generator = "generators/load_lib_sprite.py"
+args = ["id", "pool"]
+in = ["id", "pool", "w", "h", "masked", "csize", "body"]
+out = ["ax", "arena_cur", "bmp.hdr", "bmp.px"]
 
 # ---------------------------------------------------------------------------
 # `binoracle map` — the remaining chunks of the graphics library.
