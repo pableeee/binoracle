@@ -357,6 +357,39 @@ One artefact in 471 port-surface functions, documented with its evidence, is
 where this stops. A rule invented to make it disappear would be the kind that
 deletes a real function later.
 
+### G10 — A caller list is only as complete as the discovery walk — 🟡 open
+
+`Function.callers` counts the calls the worklist *reached*. It stops at an
+indirect branch, so every call site in a block behind a jump table is invisible,
+and the routine it calls reads as having fewer callers than it has — sometimes
+zero.
+
+Found 2026-08-08, by a triage agent that had been handed a dossier saying
+`FUN_3925_1bba` has no callers. It is called twice, at `3925:2571` and
+`3925:265e`, both inside blocks reachable only through the unfollowed jump table
+at `3925:26fd`. The registry description was right and the caller table was
+wrong — the reverse of the six cases that same batch found going the other way.
+
+Two things follow, and the second is the expensive one.
+
+**"0 callers" does not mean dead.** `cov.discover` already counts and names its
+unresolved branches, and `disas` prints "blocks behind them are NOT listed" for
+exactly this reason; the atlas's caller lists carry no such warning even though
+they are built from the same walk. Anything that reads a zero here as evidence
+of dead code is reading a limit of the walk as a fact about the binary.
+
+**Ordering work by caller count inherits the bias.** The rung-1 triage sorted 243
+functions most-depended-upon first, which is the right heuristic and was silently
+computed from an undercount. Nothing was mis-triaged — every verdict came from a
+listing — but the *order* was wrong wherever a function's callers hide behind a
+table, and a batch that had stopped early would have stopped in the wrong place.
+
+Closing this means either following resolved indirect targets when building the
+graph (the resolver already exists for indirect *calls*; jump tables are the
+missing half) or, at minimum, marking a zero-caller count as "no direct caller
+found" wherever it is printed. The second is cheap and honest and should not
+wait for the first.
+
 ### G6 — No interrupt or syscall handling
 
 Documented at `backends/unicorn16.py`. A swept function that issues `INT 21h`
