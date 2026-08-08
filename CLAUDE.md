@@ -60,7 +60,7 @@ fixtures the reimplementation is tested against. Start with
 | Path | What |
 |---|---|
 | `src/binoracle/` | the tool (see module map in `docs/architecture.md`) |
-| `golden/sr2pc/` | production config + generators for the sr2pc golden tests |
+| `golden/sr2pc/` | production config + generators for the sr2pc golden tests — **scheduled to shrink** to just the 3 entries `test_golden_sr2pc.py` needs, once sr2pc's live oracle config moves to `sr2pc/oracle/`; see sr2pc's `CLAUDE.md` § "Oracle config: planned move out of binoracle" for the decided, not-yet-executed plan |
 | `tests/` | unit tests (self-contained, incl. hand-assembled x86 in `test_backend_synthetic.py`) + golden parity |
 | `docs/` | architecture, config reference, generator guide, shim protocol, roadmap |
 
