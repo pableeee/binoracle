@@ -94,7 +94,8 @@ class Runner:
     """
 
     def __init__(self, cfg: Config, fn_name: str,
-                 require_generator: bool = True) -> None:
+                 require_generator: bool = True,
+                 trace_calls: int | None = None) -> None:
         self.cfg = cfg
         self.fn = cfg.fn(fn_name)
         if self.fn.generator is None and require_generator:
@@ -103,6 +104,16 @@ class Runner:
         self.target = cfg.load_target()
         self.state = cfg.state_map(self.target)
         self.backend = backends.make(cfg, self.target, self.fn)
+        # Armed here, before setup()/apply() run, or a fault inside a
+        # generator's own setup would report a trace missing everything that
+        # led up to it.
+        if trace_calls is not None:
+            arm = getattr(self.backend, "trace_calls", None)
+            if arm is None:
+                raise ValueError(
+                    f"--trace-calls needs a backend that supports it "
+                    f"({type(self.backend).__name__} does not)")
+            arm(depth=trace_calls)
         self.mem = MemView(self.backend, self.state, cfg.regions)
         # `probe` runs before anyone knows a function's inputs, so a generator
         # is optional there; every other command requires one.
@@ -228,8 +239,15 @@ class Runner:
         return self.gen.cases(random.Random(seed), n)
 
 
-def run(cfg: Config, fn_name: str, n: int, seed: int) -> Fixture:
-    runner = Runner(cfg, fn_name)
+def run(cfg: Config, fn_name: str, n: int, seed: int,
+       trace_calls: int | None = None) -> Fixture:
+    """`trace_calls`, if given, is a ring-buffer depth: on a fault, the error
+    carries the last N call/ret sites executed (see `Unicorn16Backend.
+    trace_calls`'s docstring for why). Armed after the backend exists and
+    before `setup()` runs, so it also covers anything a generator's own
+    `setup` does — armed too late has produced a misleadingly short trace
+    before."""
+    runner = Runner(cfg, fn_name, trace_calls=trace_calls)
     fn, setup_data = runner.fn, runner.setup_data
 
     rows: list[tuple[dict, dict]] = []

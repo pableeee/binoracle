@@ -129,6 +129,98 @@ class Unicorn16Backend:
 
         self._ordered = self.uc.hook_add(UC_HOOK_CODE, hook)
 
+    def trace_calls(self, depth: int = 24) -> None:
+        """Ring buffer of the last `depth` call/return sites executed,
+        available as `self.call_trace` and rendered by `render_call_trace()`.
+
+        Answers a question this project has hit twice and had no instrument
+        for: a fault (or a runaway that never reaches the sentinel) reports
+        only the CS:IP it stopped at — the constant DOS-trap address on an
+        `int 21h`, or wherever a jump table went wrong — and that address
+        alone does not say *which call got there*. `travel_to_destination`
+        and `load_drive_assets` (sr2pc, 2026-08-08) each spent real budget
+        turning that into an A/B-on-generator-edits exercise instead of a
+        direct read.
+
+        Classifies from the STATIC image (`target.lm`), not live memory — the
+        same assumption `cov`'s disassembly already makes throughout this
+        project; DOS real-mode code here does not self-modify. That keeps the
+        per-instruction cost to a bytes index and a comparison, not an extra
+        FFI round-trip, so this is cheap enough to leave on for a debug run of
+        any length: only the rare call/ret hit pays for the two register
+        reads that capture where it happened.
+
+        Opt-in like `trace_instructions`/`trace_writes` — every `UC_HOOK_CODE`
+        installed costs a Python call per instruction, and most sweeps never
+        fault. `UC_HOOK_CODE` is B8's already-vetted clean hook (the same one
+        `trace_instructions`/`trace_writes`/`arm_pokes` use) — `UC_HOOK_MEM_READ`
+        is the one documented to corrupt x86-16 execution, and this never
+        installs it.
+
+        **Retry dedup, found while testing this against a real fault, not
+        assumed.** When the instruction Unicorn is executing is the one that
+        ultimately raises (an unmapped fetch at its target, here), the CODE
+        hook fires several times for that SAME address before the exception
+        reaches Python — confirmed empirically: 8 identical entries for one
+        `lcall` on a controlled fault, zero duplication anywhere in a clean
+        run of the same shape. A ring buffer that doesn't filter this fills
+        entirely with retries of the LAST instruction and loses every real
+        call that came before it — exactly the information this exists to
+        keep. Consecutive identical `(cs, ip, kind)` cannot be genuine call
+        control-flow either way: the instruction right after any call/ret is
+        never that same call/ret again, since a call unconditionally
+        transfers control elsewhere.
+        """
+        from unicorn import UC_HOOK_CODE
+        from unicorn.x86_const import UC_X86_REG_CS, UC_X86_REG_IP
+
+        image = self.target.lm
+        n = len(image)
+        trace: list[tuple[int, int, str]] = []
+        self.call_trace = trace
+
+        def hook(uc, address, size, user_data):
+            if address >= n:
+                return
+            b0 = image[address]
+            if b0 == 0x9A:
+                kind = "call-far-imm"
+            elif b0 == 0xE8:
+                kind = "call-near-imm"
+            elif b0 == 0xFF and address + 1 < n:
+                reg = (image[address + 1] >> 3) & 7
+                kind = ("call-near-ind" if reg == 2 else
+                        "call-far-ind" if reg == 3 else None)
+            elif b0 in (0xCB, 0xCA):
+                kind = "retf"
+            elif b0 in (0xC3, 0xC2):
+                kind = "ret"
+            else:
+                kind = None
+            if kind is None:
+                return
+            entry = (uc.reg_read(UC_X86_REG_CS), uc.reg_read(UC_X86_REG_IP), kind)
+            if trace and trace[-1] == entry:
+                return
+            trace.append(entry)
+            if len(trace) > depth:
+                del trace[0]
+
+        self._calls_hook = self.uc.hook_add(UC_HOOK_CODE, hook)
+
+    def render_call_trace(self) -> str:
+        """The armed ring buffer, oldest first, in Ghidra `seg:off` spelling
+        (`real CS + ghidra_base` — the same constant `disas`/`cov` add
+        everywhere else in this project, so an address here is greppable
+        straight into the listing). Empty string when nothing was armed or
+        nothing was hit yet."""
+        trace = getattr(self, "call_trace", None)
+        if not trace:
+            return ""
+        base = self.target.layout.ghidra_base
+        return "\n".join(f"    {cs + base:04x}:{ip:04x}  {kind}"
+                         for cs, ip, kind in trace)
+
     def trace_writes(self, on_write) -> None:
         """Report every data write: `on_write(address, size, site)`, where
         `site` is the linear address of the instruction responsible.

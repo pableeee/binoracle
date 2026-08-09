@@ -60,6 +60,7 @@ reverse-engineering / native port):
 | Whole-binary atlas (`map`) | ✅ working |
 | Verified-byte share + CI baseline (`verified`) | ✅ working |
 | Scheduled mid-call writes (`poke`), for state a sweep can't otherwise advance | ✅ working ([config](docs/config-reference.md#poke--the-timer-interrupt-a-sweep-does-not-have)) |
+| Call-site tracing on fault (`--trace-calls`) — a fault names where it stopped, this says how it got there | ✅ working ([gaps](docs/gaps.md) G14) |
 | Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
 | Float state, arguments, returns (f32/f64) | ✅ working — bit-exact end to end; x87 arithmetic measured against silicon, and the instructions that disagree are refused rather than recorded ([gaps](docs/gaps.md)) |
 

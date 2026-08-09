@@ -887,6 +887,53 @@ addresses are reached with a different alignment than the file's.
 independently, reporting which ones reach a `ret` without decoding garbage.
 That is a `binoracle disas` invocation per arm and nothing new in the tool.
 
+### G14 — A fault names where it stopped, never which call got it there — ✅ closed (2026-08-08)
+
+Requested twice, independently, by two different sr2pc agents on the same
+day, working on unrelated functions — the signal that made this demand-driven
+work rather than speculative. `travel_to_destination` hit a runaway inside
+`init_drive_bounds`'s CS-relative jump table with nothing to say why; the
+fault or timeout message names only the CS:IP execution stopped at — often
+the constant DOS-trap address on an `int 21h`, which says nothing about which
+call reached it. `load_drive_assets` turned "did the fault move" into an
+A/B-on-generator-edits exercise for the same reason: two different underlying
+causes can produce the identical stopping address, and only the path there
+distinguishes them.
+
+**Closed by `--trace-calls [DEPTH]`** on `run`/`emit`/`diff` (`binoracle run
+<fn> -n 1 --trace-calls 24`, meant for isolating one fault, not for reading
+alongside a passing sweep). `Unicorn16Backend.trace_calls` arms a ring buffer
+of the last `DEPTH` call/return sites, and a fault's `RuntimeError` carries it
+appended, in Ghidra `seg:off` spelling. Classifies from the **static** image
+(`target.lm`), the same assumption `cov`'s disassembly already makes
+throughout this project — DOS real-mode code here does not self-modify — so
+the per-instruction cost is a bytes index and a comparison, not an extra FFI
+round-trip; only the rare call/ret hit pays for the two register reads that
+place it. `UC_HOOK_CODE` is B8's already-vetted clean hook, the same one
+`trace_instructions`/`trace_writes`/`arm_pokes` use — this installs nothing
+`UC_HOOK_MEM_READ`-shaped.
+
+**Found while testing it against a real fault, not assumed clean:** Unicorn
+re-fires the code hook several times for the *single instruction that
+ultimately faults* before the exception reaches Python — measured as 8
+identical entries for one `lcall` on a controlled synthetic fault, zero
+duplication anywhere in a clean run of the same shape. An unfiltered ring
+buffer fills entirely with retries of the last instruction and loses every
+real call that came before it — exactly the information the feature exists to
+keep. Fixed by dropping a new entry equal to the buffer's last one, which
+cannot discard genuine control flow: the instruction after any call/ret is
+never that same call/ret again, since a call unconditionally transfers
+control elsewhere. `tests/test_trace_calls.py` pins both the dedup and the
+ring-buffer cap on hand-assembled images, and the fix was confirmed against
+sr2pc's real `buy_loose_part` wall (`1001:11a2`, the DOS-trap fault at
+`0x34b0:0x23ec` — see needs-you.md) before being called done: the same fault,
+same command, produces the 12 preceding call sites instead of one bare
+address, with no `int21`/allocator handling needed to observe them.
+
+Opt-in, like `--check-abi` and the other optional trace capabilities: every
+`UC_HOOK_CODE` installed costs a Python call per instruction, and most sweeps
+never fault.
+
 ### G11 — One byte, two spellings, and only one of them counted — ✅ closed (2026-08-08)
 
 **D1's canonicalisation was only half applied, and this is the other half.**

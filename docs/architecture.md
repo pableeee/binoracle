@@ -215,6 +215,29 @@ instrument cannot see something — reads through a register, indirect branch
 targets — the gap is *counted and printed*, never silently excluded from a
 denominator.
 
+## A fault names where it stopped; `--trace-calls` names how it got there
+
+Two different underlying causes can produce the identical stopping address —
+the constant DOS-trap address on an unhandled `int 21h`, or a jump table gone
+wrong — and the bare CS:IP a fault reports cannot distinguish them (G14).
+`trace_calls`, like `trace_instructions`, is an optional Backend capability:
+`Unicorn16Backend.trace_calls(depth)` arms a ring buffer of the last `depth`
+call/return sites over `UC_HOOK_CODE` (B8's vetted-clean hook), and
+`cdecl16`'s fault path appends it, in Ghidra spelling, when armed. `binoracle
+run/emit/diff --trace-calls [DEPTH]` wires it from the CLI; meant for `-n 1`,
+isolating one fault, not for reading alongside a passing sweep.
+
+Classification reads the **static** image (`target.lm`), the same assumption
+`cov`'s disassembly already makes — this binary does not self-modify code —
+so the common case (not a call/ret) costs a bytes index, not a live memory
+read. On the rare instruction Unicorn is executing when it faults, the code
+hook fires several times for that one address before the exception reaches
+Python; a ring buffer that does not filter this fills entirely with retries
+of the last instruction and loses everything before it, so consecutive
+identical entries are dropped — safe, because a call/ret opcode occurring
+twice in a row at the same address can only be that retry, never real control
+flow (a call unconditionally transfers control elsewhere).
+
 ## Coverage is backend-specific, deliberately
 
 `cov` asks the execution engine what it did, which no generic protocol can

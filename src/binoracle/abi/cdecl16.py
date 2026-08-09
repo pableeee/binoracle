@@ -76,7 +76,8 @@ class Cdecl16:
             ip = uc.reg_read(UC_X86_REG_IP)
             cs = uc.reg_read(UC_X86_REG_CS)
             raise RuntimeError(
-                f"{fn.name}: emulation fault at {cs:#06x}:{ip:#06x}: {e}") from e
+                f"{fn.name}: emulation fault at {cs:#06x}:{ip:#06x}: {e}"
+                f"{_trace_suffix(backend)}") from e
         # emu_start also returns quietly when the instruction budget runs out.
         # A call that never came back must be an error, not garbage AX —
         # sr2emu.py silently returned AX here, a trap this port closes.
@@ -86,5 +87,21 @@ class Cdecl16:
             raise RuntimeError(
                 f"{fn.name}: never reached the sentinel return "
                 f"(stopped at {cs:#06x}:{ip:#06x} after <= {fn.max_insns} "
-                f"instructions — runaway loop, or wrong addr/convention?)")
+                f"instructions — runaway loop, or wrong addr/convention?)"
+                f"{_trace_suffix(backend)}")
         return uc.reg_read(UC_X86_REG_AX)
+
+
+def _trace_suffix(backend: "Unicorn16Backend") -> str:
+    """The armed `--trace-calls` ring buffer, appended to a fault message —
+    empty string when nothing was armed, so a plain sweep's error looks
+    exactly as it always has."""
+    render = getattr(backend, "render_call_trace", None)
+    if render is None:
+        return ""
+    trace = render()
+    if not trace:
+        return ""
+    n = len(getattr(backend, "call_trace", ()))
+    return (f"\n  last {n} call/ret site(s) before this "
+           f"(oldest first, seg:off is Ghidra spelling):\n{trace}")

@@ -33,7 +33,7 @@ def _diff(cfg, args) -> int:
     from . import diff as diff_mod
     from .shim import Shim, ShimError
 
-    run = runner.Runner(cfg, args.fn)
+    run = runner.Runner(cfg, args.fn, trace_calls=getattr(args, "trace_calls", None))
     try:
         with Shim(args.shim) as shim:
             report = diff_mod.run(run, shim, n=args.n, seed=args.seed,
@@ -151,6 +151,19 @@ def _add_abi_check(p: argparse.ArgumentParser) -> None:
                         "binary before sweeping, and refuse on a contradiction")
 
 
+def _add_trace_calls(p: argparse.ArgumentParser) -> None:
+    """Opt-in, like `--check-abi`: every hook installed costs a Python call
+    per executed instruction, and most sweeps never fault. Requested twice
+    independently (sr2pc needs-you.md, 2026-08-08) after a fault or a
+    runaway-loop timeout reported only the CS:IP it stopped at — never which
+    call got it there. Pass `-n 1` alongside this; a trace is for isolating
+    ONE fault, not for reading alongside 240 passing cases."""
+    p.add_argument("--trace-calls", type=int, nargs="?", const=24,
+                   metavar="DEPTH", default=None,
+                   help="on a fault, report the last DEPTH call/return "
+                        "sites executed (default 24 if given with no value)")
+
+
 def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("fn", help="function name ([fn.<name>] in oracle.toml)")
     p.add_argument("-c", "--config", default="oracle.toml")
@@ -179,6 +192,7 @@ def _main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="sweep the oracle, print a summary")
     _add_common(p_run)
     _add_abi_check(p_run)
+    _add_trace_calls(p_run)
 
     p_emit = sub.add_parser("emit", help="sweep the oracle, render the fixture")
     _add_common(p_emit)
@@ -188,6 +202,7 @@ def _main(argv: list[str] | None = None) -> int:
                         help="leading spaces per level in the rendered fixture "
                              "(0 for a module-level const; default 4)")
     _add_abi_check(p_emit)
+    _add_trace_calls(p_emit)
 
     p_diff = sub.add_parser("diff", help="compare the oracle against a live port")
     _add_common(p_diff)
@@ -197,6 +212,7 @@ def _main(argv: list[str] | None = None) -> int:
                         help="divergences to print in full (default 10)")
     p_diff.add_argument("--stop-after", type=int,
                         help="end the sweep after this many divergences")
+    _add_trace_calls(p_diff)
     p_diff.add_argument("--shrink", action="store_true",
                         help="also minimize the first divergence")
 
@@ -347,7 +363,8 @@ def _main(argv: list[str] | None = None) -> int:
                   f"an argument read only on an unreached path is invisible "
                   f"to it", file=sys.stderr)
 
-    fx = runner.run(cfg, args.fn, n=args.n, seed=args.seed)
+    fx = runner.run(cfg, args.fn, n=args.n, seed=args.seed,
+                    trace_calls=getattr(args, "trace_calls", None))
 
     if args.cmd == "run":
         print(runner.summarize(fx))
