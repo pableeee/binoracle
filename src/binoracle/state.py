@@ -39,6 +39,23 @@ stale silently if the segment ever moved.
 
 Struct fields declare only their offset ("0x0e:u16"); the base comes from the
 struct's own `base` declaration.
+
+A struct's base is usually one of the three forms above, fixed for the whole
+run. One more form exists for the case a routine hands back its own answer as
+a far pointer rather than as scalars — SR2's `scaled_size` computes a scaled
+(w, h), allocates a header-prefixed block of that size, and returns a pointer
+to it in AX:DX instead of the two numbers directly:
+
+    call:seg=dx,off=ax   base = wherever *this case's own call* returned,
+                         read as a real-mode far pointer (segment*16 + offset)
+
+This base cannot be resolved at config-load time — it does not exist until
+the call has run — so it is resolved once per case, by the runner, after
+`backend.call()` returns and before any `out` field naming that struct is
+read. See `StateMap.add_struct`/`resolve_dynamic`/`dynamic_structs` and
+`Runner.eval`. Only `ax`/`off` and `dx`/`seg` are supported today, matching
+the far-cdecl return convention `abi/cdecl16.py` already implements; a
+backend that cannot report its own last registers cannot serve one.
 """
 
 from __future__ import annotations
@@ -50,6 +67,8 @@ from math import prod
 
 _TYPE_RE = re.compile(r"^([uif])(8|16|32|64)((?:\[\d+\])*)$")
 _INDEX_RE = re.compile(r"^(.*?)((?:\[\d+\])+)$")
+_CALL_BASE_RE = re.compile(r"^call:seg=(\w+),off=(\w+)$")
+_CALL_BASE_REGS = ("ax", "dx")
 
 _SIZES = {"8": 1, "16": 2, "32": 4, "64": 8}
 _FLOAT_FMT = {4: "<f", 8: "<d"}
@@ -146,6 +165,29 @@ def parse_loc(spec: str, dgroup_lin: int, flat: bool = False,
     raise ValueError(f"bad location kind {kind!r} in {spec!r} (have: {known})")
 
 
+def parse_call_base(spec: str) -> tuple[str, str] | None:
+    """"call:seg=dx,off=ax" -> ("dx", "ax"); any other spec -> None.
+
+    `None` (rather than raising) lets a caller try this first and fall
+    through to `parse_loc` for the ordinary forms without every ordinary
+    struct paying a regex match it will never need.
+    """
+    m = _CALL_BASE_RE.match(spec)
+    if not m:
+        return None
+    segreg, offreg = m.group(1), m.group(2)
+    for reg in (segreg, offreg):
+        if reg not in _CALL_BASE_REGS:
+            raise ValueError(
+                f"bad call: base {spec!r}: {reg!r} is not a register this "
+                f"backend reports (have: {', '.join(_CALL_BASE_REGS)} — "
+                f"the far-cdecl return convention in abi/cdecl16.py)")
+    if segreg == offreg:
+        raise ValueError(f"bad call: base {spec!r}: seg and off name the "
+                         f"same register")
+    return segreg, offreg
+
+
 def _flatten(value) -> list:
     if isinstance(value, (int, float)):
         return [value]
@@ -165,6 +207,14 @@ class StateMap:
 
     def __init__(self) -> None:
         self._vars: dict[str, Var] = {}
+        # Structs whose base is `call:seg=..,off=..` — not resolvable at
+        # load time. name -> {field: (offset, VarType)}, populated by
+        # `add_struct`; `resolve_dynamic` turns one of these into ordinary
+        # `_vars` entries for the current case.
+        self._dynamic: dict[str, dict[str, tuple[int, VarType]]] = {}
+        # name -> (segreg, offreg), for the runner to know which registers
+        # to read after a call.
+        self._dynamic_regs: dict[str, tuple[str, str]] = {}
 
     def add(self, name: str, lin: int, ty: VarType) -> None:
         if name in self._vars:
@@ -181,11 +231,57 @@ class StateMap:
     def add_struct(self, sname: str, base_spec: str, fields: dict[str, str],
                    dgroup_lin: int, flat: bool = False,
                    regions: dict[str, int] | None = None) -> None:
-        """Declare `sname.field` for each field: {"speed": "0x00:u16", …}."""
+        """Declare `sname.field` for each field: {"speed": "0x00:u16", …}.
+
+        A `call:seg=..,off=..` base cannot be resolved yet — it names a
+        register pair the *next* call will return, not an address that
+        exists now — so its fields are parsed and stashed, not added to the
+        map. `resolve_dynamic` fills them in once per case.
+        """
+        dyn = parse_call_base(base_spec)
+        if dyn is not None:
+            if sname in self._dynamic or self._vars_prefix(sname):
+                raise ValueError(f"duplicate struct {sname!r}")
+            self._dynamic_regs[sname] = dyn
+            self._dynamic[sname] = {
+                fname: (int(off_s, 16), parse_type(ty_s))
+                for fname, (off_s, _, ty_s) in (
+                    (fname, fspec.partition(":")) for fname, fspec in fields.items())
+            }
+            return
         base = parse_loc(base_spec, dgroup_lin, flat, regions)
         for fname, fspec in fields.items():
             off_s, _, ty_s = fspec.partition(":")
             self.add(f"{sname}.{fname}", base + int(off_s, 16), parse_type(ty_s))
+
+    def _vars_prefix(self, sname: str) -> bool:
+        prefix = f"{sname}."
+        return any(name.startswith(prefix) for name in self._vars)
+
+    @property
+    def dynamic_structs(self) -> dict[str, tuple[str, str]]:
+        """Declared `call:`-based structs: name -> (segreg, offreg)."""
+        return dict(self._dynamic_regs)
+
+    def resolve_dynamic(self, sname: str, lin: int) -> None:
+        """Bind a `call:`-based struct's fields to `lin` for the current case.
+
+        Called once per `eval()`, after the call that produced `lin` and
+        before any of `sname`'s fields are read — see `Runner.eval`. Each
+        call overwrites the previous case's addresses; nothing about the old
+        binding survives, which is correct, since the pointer the routine
+        returned is itself only good until the next call touches its
+        allocator.
+        """
+        try:
+            fields = self._dynamic[sname]
+        except KeyError:
+            raise ValueError(
+                f"{sname!r} is not a declared call:-based struct "
+                f"(have: {', '.join(sorted(self._dynamic)) or 'none'})") from None
+        for fname, (off, ty) in fields.items():
+            name = f"{sname}.{fname}"
+            self._vars[name] = Var(name, lin + off, ty)
 
     def var(self, name: str) -> Var:
         """Resolve a variable, including a single element of a declared array.

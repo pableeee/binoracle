@@ -98,6 +98,45 @@ struct — writing the whole array would overwrite neighbours with whatever
 your generator invented, rather than leaving the binary's own image data in
 place.
 
+### A runtime base: `call:seg=..,off=..`
+
+The three bases above (`ds:`, `<region>:`, `lin:`) are all fixed at
+config-load time. One routine's own answer doesn't fit that: it computes a
+result, allocates a block for it, and returns a **far pointer to that block**
+in `AX:DX` instead of handing the result back as scalars. The pointer only
+exists after the call returns, and it moves every case (a fresh allocation
+gets a fresh address), so no compile-time address can name it.
+
+```toml
+[struct.scaled_hdr]
+base = "call:seg=dx,off=ax"       # DX = segment, AX = offset (far-cdecl return)
+
+[struct.scaled_hdr.fields]
+w = "0x00:u16"
+h = "0x02:u16"
+```
+
+```toml
+[fn.scaled_size]
+addr = "1dcb:b7fa"
+call = "far-cdecl"
+out = ["scaled_hdr.w", "scaled_hdr.h"]
+```
+
+The runner resolves this base itself, once per case, right after
+`backend.call()` returns and before any `out` field naming the struct is
+read (`Runner._resolve_dynamic_out` in `runner.py`) — never at config-load
+time, since the address doesn't exist yet then. `ax`/`dx` are the only
+registers accepted today, matching the far-cdecl return convention
+`abi/cdecl16.py` already implements (the far pointer's segment half in `DX`,
+offset half in `AX`); a backend that cannot report its own last registers
+(`Backend.last_regs`, an optional protocol extension — see
+`backends/__init__.py`) raises rather than silently reading nothing.
+
+Reading a `call:`-based struct's field before any case has run raises
+"undeclared variable" like any other name that was never resolved — the
+struct's fields genuinely don't exist until a call has produced their base.
+
 ### The type grammar
 
 ```

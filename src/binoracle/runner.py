@@ -155,6 +155,15 @@ class Runner:
         self.backend.snapshot()
         self.evaluations = 0
 
+        # `call:seg=..,off=..` structs this function's own `out` reads —
+        # their base only exists after this case's call returns, so they are
+        # resolved here in eval(), never once at construction (B4's eager
+        # model doesn't fit a base that doesn't exist yet).
+        self._dynamic_out = sorted({
+            name.split(".", 1)[0] for name in self.fn.out
+            if "." in name and name.split(".", 1)[0] in self.state.dynamic_structs
+        })
+
     @property
     def has_generator(self) -> bool:
         return self.gen is not None
@@ -203,9 +212,34 @@ class Runner:
                     self.mem.set(name, value)
         result = self.backend.call(self.fn, args)
         self.evaluations += 1
+        if self._dynamic_out:
+            self._resolve_dynamic_out()
         return {name: (self._ax(result) if name == "ax"
                        else self.state.read(self.backend, name))
                 for name in self.fn.out}
+
+    def _resolve_dynamic_out(self) -> None:
+        """Bind every `call:`-based struct this case's `out` reads, from the
+        registers the call that just ran left behind — before any of
+        `self.fn.out` is read back."""
+        last = getattr(self.backend, "last_regs", None)
+        if last is None:
+            raise ValueError(
+                f"{self.fn.name}: out reads a call:-based struct "
+                f"({', '.join(self._dynamic_out)}), which needs the backend "
+                f"to expose `last_regs` after `call()` "
+                f"({type(self.backend).__name__} does not).")
+        for sname in self._dynamic_out:
+            segreg, offreg = self.state.dynamic_structs[sname]
+            for reg in (segreg, offreg):
+                if reg not in last:
+                    raise ValueError(
+                        f"{self.fn.name}: struct {sname!r} wants register "
+                        f"{reg!r}, which {type(self.backend).__name__}'s "
+                        f"last_regs does not report (has: "
+                        f"{', '.join(sorted(last)) or 'none'})")
+            lin = last[segreg] * 16 + last[offreg]
+            self.state.resolve_dynamic(sname, lin)
 
     def _ax(self, raw: int) -> int:
         """The accumulator, under the view `[fn.*] out` declared for it.

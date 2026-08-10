@@ -68,6 +68,18 @@ def test_snapshot_reset_reverts_function_writes(backend, state):
     assert state.read(backend, "near_sum") == 0
 
 
+def test_call_stashes_last_regs(backend, state):
+    """`call()`'s return type stays a single int (every other caller relies
+    on that); DX is available afterwards as `backend.last_regs`, which a
+    `call:seg=dx,off=ax` struct base (state.py) reads. Exercised on both
+    conventions: DX capture is common code in Cdecl16.call, not far-only."""
+    assert backend.call(NEAR_FN, (2, 3)) == 5
+    assert backend.last_regs["ax"] == 5
+
+    assert backend.call(FAR_FN, (0x8000, 1)) == 0x8001
+    assert backend.last_regs["ax"] == 0x8001
+
+
 def test_runaway_call_raises_instead_of_returning_garbage(backend):
     # 0x3E points at zeros — valid x86 (`add [bx+si],al`) that never returns.
     # The insn budget must surface as an error, not a silent garbage AX.

@@ -2,7 +2,7 @@
 
 import pytest
 
-from binoracle.state import StateMap, VarType, parse_loc, parse_type
+from binoracle.state import StateMap, VarType, parse_call_base, parse_loc, parse_type
 
 
 class FakeMem:
@@ -163,3 +163,70 @@ def test_undeclared_and_duplicate():
         sm.var("nope")
     with pytest.raises(ValueError):
         sm.add_word("a", "ds:0x2:u16", dgroup_lin=0)
+
+
+# ---- call:-based struct bases (a routine that returns its own answer as a
+# far pointer in AX:DX, rather than as scalars) ------------------------------
+
+def test_parse_call_base():
+    assert parse_call_base("call:seg=dx,off=ax") == ("dx", "ax")
+    assert parse_call_base("call:seg=ax,off=dx") == ("ax", "dx")
+    assert parse_call_base("ds:0x10") is None          # ordinary form: no match
+    assert parse_call_base("lin:0x10") is None
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ("call:seg=cx,off=ax", "cx"),          # unsupported register
+    ("call:seg=ax,off=bx", "bx"),
+    ("call:seg=ax,off=ax", "same register"),
+])
+def test_parse_call_base_rejects(bad, msg):
+    with pytest.raises(ValueError, match=msg):
+        parse_call_base(bad)
+
+
+def test_dynamic_struct_unresolved_before_first_case():
+    """A `call:`-based struct's fields don't exist until a case resolves
+    them — the whole point is that the address isn't known any earlier."""
+    sm = StateMap()
+    sm.add_struct("hdr", "call:seg=dx,off=ax",
+                  {"w": "0x00:u16", "h": "0x02:u16"}, dgroup_lin=0x1000)
+    assert sm.dynamic_structs == {"hdr": ("dx", "ax")}
+    with pytest.raises(KeyError, match="undeclared"):
+        sm.var("hdr.w")
+
+
+def test_dynamic_struct_resolves_per_case():
+    sm = StateMap()
+    sm.add_struct("hdr", "call:seg=dx,off=ax",
+                  {"w": "0x00:u16", "h": "0x02:u16"}, dgroup_lin=0x1000)
+    mem = FakeMem()
+
+    sm.resolve_dynamic("hdr", 0x10)
+    assert sm.var("hdr.w").lin == 0x10
+    assert sm.var("hdr.h").lin == 0x12
+    mem.buf[0x10:0x14] = (72).to_bytes(2, "little") + (35).to_bytes(2, "little")
+    assert sm.read(mem, "hdr.w") == 72
+    assert sm.read(mem, "hdr.h") == 35
+
+    # A later case's pointer moves the same fields — nothing sticky from the
+    # first resolution.
+    sm.resolve_dynamic("hdr", 0x100)
+    assert sm.var("hdr.w").lin == 0x100
+    mem.buf[0x100:0x104] = (7).to_bytes(2, "little") + (9).to_bytes(2, "little")
+    assert sm.read(mem, "hdr.w") == 7
+    assert sm.read(mem, "hdr.h") == 9
+
+
+def test_dynamic_struct_resolve_unknown_name():
+    sm = StateMap()
+    with pytest.raises(ValueError, match="not a declared call:-based struct"):
+        sm.resolve_dynamic("nope", 0x10)
+
+
+def test_dynamic_struct_name_collision_with_static():
+    sm = StateMap()
+    sm.add_word("pt.speed", "ds:0x10:u16", dgroup_lin=0)
+    with pytest.raises(ValueError, match="duplicate struct"):
+        sm.add_struct("pt", "call:seg=dx,off=ax", {"speed": "0x00:u16"},
+                      dgroup_lin=0)

@@ -94,6 +94,16 @@ exist in the wild and are the generalization targets:
 Neither is scheduled; the point of the protocol is that adding one touches
 nothing above this seam.
 
+`call()`'s return type stays a single int on purpose — every caller relies on
+that. One optional extension exists alongside it: a backend may set
+`last_regs` (a `dict[str, int]`) after `call()` returns, for the one case
+that needs more than the accumulator — a routine that hands back a far
+pointer in `AX:DX` rather than scalars (see `StateMap`'s `call:seg=..,off=..`
+struct base, below). `unicorn16`'s far-cdecl path sets it; nothing reads it
+unless a config declares a struct that needs it, and a backend that doesn't
+set it fails loudly rather than silently, the same way `arm_pokes` and
+`trace_calls` do for their own optional capabilities.
+
 ### 3. `Abi` — how to call one function (`abi/`)
 
 Builds the stack frame, points CS:IP at the function, arranges the **sentinel
@@ -123,6 +133,15 @@ linear address plus a type. Everything above it speaks names
 * **Arrays are first-class** (`u16[5][12]`, row-major, nested or flat
   values), because real targets keep tables (gear ratios, band tables) that
   cases must install.
+* **Almost every base is fixed at load time — one isn't.** A struct declared
+  `base = "call:seg=dx,off=ax"` cannot resolve when `StateMap` is built: the
+  address is wherever the *next* call returns, and it moves every case. Its
+  fields are parsed and held unresolved; `Runner.eval` calls
+  `StateMap.resolve_dynamic` once per case, after `backend.call()` and before
+  `out` is read, binding them to that case's own pointer. This is the one
+  place state resolution isn't eager, and it stays that way only for structs
+  that declare this base — everything else still resolves once, as before.
+  See `docs/config-reference.md`'s "`call:seg=..,off=..`" section.
 
 ## The run loop's two non-obvious choices
 

@@ -38,6 +38,16 @@ class Backend(Protocol):
         """Execute one function; return its raw (unsigned) return value."""
         ...
 
+    # ---- optional extensions ----------------------------------------------
+    # Not part of every backend; callers that need one check with getattr()
+    # and fail loudly (not silently) when it is missing — see `arm_pokes`,
+    # `trace_calls` in unicorn16.py for the pattern.
+    #
+    # last_regs: dict[str, int] | None, set by `call()` after it returns
+    # (kept as an attribute rather than widening this method's return type,
+    # since only a `call:seg=..,off=..` struct base — state.py — needs it).
+    # Unicorn16Backend's far-cdecl path sets {"ax": ..., "dx": ...}.
+
 
 def make(cfg: "Config", target: "Target", fn: "FnCfg" = None) -> Backend:
     """Build the backend for this target, with the ABI `fn` declares.

@@ -35,8 +35,8 @@ class Cdecl16:
              args: tuple[int, ...] = ()) -> int:
         from unicorn import UcError
         from unicorn.x86_const import (
-            UC_X86_REG_AX, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
-            UC_X86_REG_IP, UC_X86_REG_SP, UC_X86_REG_SS,
+            UC_X86_REG_AX, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_DX,
+            UC_X86_REG_ES, UC_X86_REG_IP, UC_X86_REG_SP, UC_X86_REG_SS,
         )
 
         target = backend.target
@@ -89,7 +89,15 @@ class Cdecl16:
                 f"(stopped at {cs:#06x}:{ip:#06x} after <= {fn.max_insns} "
                 f"instructions — runaway loop, or wrong addr/convention?)"
                 f"{_trace_suffix(backend)}")
-        return uc.reg_read(UC_X86_REG_AX)
+        # Stashed rather than returned: `call()`'s contract is a single int
+        # (the accumulator) and every other caller relies on that. A routine
+        # that hands back a far pointer in AX:DX (a `call:seg=dx,off=ax`
+        # struct base — see state.py) needs DX too, but only that one path
+        # does, so it reads it back off the backend rather than widening the
+        # return type for everyone.
+        backend.last_regs = {"ax": uc.reg_read(UC_X86_REG_AX),
+                             "dx": uc.reg_read(UC_X86_REG_DX)}
+        return backend.last_regs["ax"]
 
 
 def _trace_suffix(backend: "Unicorn16Backend") -> str:
