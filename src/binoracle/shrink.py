@@ -91,7 +91,10 @@ def shrink(runner: Runner, shim: Shim, case: dict[str, Any],
     preceding `diff` run on the same process).
     """
     if not opened:
-        shim.open(runner.fn.name, runner.fn.in_cols, runner.fn.out,
+        # `compared_out`, matching `diff.run` — a shrink that asked for a
+        # column `diff` does not compare would minimise against a divergence
+        # the sweep never reported.
+        shim.open(runner.fn.name, runner.fn.in_cols, runner.fn.compared_out,
                   runner.setup_data)
 
     original = dict(case)

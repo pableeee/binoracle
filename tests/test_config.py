@@ -4,6 +4,17 @@ import pytest
 
 from binoracle import config
 
+_BASE = """
+[target]
+image = "game.exe"
+loader = "mz"
+arch = "x86-16"
+
+[target.layout]
+ghidra_base = 0x1000
+dgroup = 0x3e08
+"""
+
 SAMPLE = """
 [target]
 image = "game.exe"
@@ -125,3 +136,29 @@ def test_only_ax_takes_a_type_in_out(tmp_path):
     (tmp_path / "oracle.toml").write_text(BAD_OUT_SAMPLE)
     with pytest.raises(ValueError, match="only the reserved `ax` column"):
         config.load(tmp_path / "oracle.toml")
+
+
+def test_no_port_state_must_name_a_real_out_column(tmp_path):
+    """A typo would silently compare everything while reading as an excuse."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[fn.f]
+addr = "1001:0010"
+out = ["sum", "ax"]
+no_port_state = ["sumn"]
+''')
+    with pytest.raises(ValueError, match="not one of this function's out"):
+        config.load(toml)
+
+
+def test_no_port_state_may_not_name_every_out_column(tmp_path):
+    """Excusing every column leaves a diff that compares nothing and passes."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[fn.f]
+addr = "1001:0010"
+out = ["sum"]
+no_port_state = ["sum"]
+''')
+    with pytest.raises(ValueError, match="compare nothing and pass"):
+        config.load(toml)

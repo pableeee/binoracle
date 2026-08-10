@@ -280,6 +280,54 @@ Measured in ULPs rather than a relative epsilon, because an epsilon
 calibrated near 1.0 is meaningless near 1e300 and absurd near a denormal.
 Integers are never tolerated; a missing variable is never tolerated.
 
+## `no_port_state` — output columns `diff` must not ask the port for
+
+```toml
+[fn.course_generator]
+out = ["course_flags", "…", "9bc2", "9bc4", "ad0c", "ad0e", "ada2", "ada4"]
+no_port_state = ["9bc2", "9bc4", "ad0c", "ad0e", "ada2", "ada4"]
+```
+
+`diff` is otherwise all-or-nothing per function: one column the port has no
+state for and the entire routine goes uncompared, however many real columns
+sit beside it. A named column is dropped from the shim header — so the port is
+never asked for it — and from the comparison.
+
+**Honoured by `diff` and `shrink`, ignored by `emit`.** A fixture records what
+the original binary did, which stays true whatever the port happens to look
+like; only the live comparison narrows.
+
+**Every run says so.** The summary carries the count and the names:
+
+```
+240/240 cases match [12/18 columns; no_port_state: 9bc2, 9bc4, …]
+```
+
+A partial comparison that reads like a total one is the failure this key could
+introduce, so the disclosure is not optional and not behind a flag.
+
+### When it applies, and when it does not
+
+A column belongs here when the port **has no state for it** — the mismatch is
+structural and permanent. The originating case: a DOS routine leaves a far
+pointer to the active draw surface in DGROUP, and the port passes its render
+target as a parameter, so there is no variable anywhere holding that value and
+never will be. Heap node addresses against Rust ownership are the same shape.
+
+It does **not** apply because a column is noisy, or awkward, or because a run
+is red. That is a divergence, and divergences are findings. The key is named
+`no_port_state` rather than `ignore` for that reason: the claim it makes is
+about the port's structure, and it should be uncomfortable to write when that
+claim is false.
+
+Two misuses are refused at load rather than honoured:
+
+* a name that is not one of the function's `out` columns — a typo would
+  otherwise read as "this column is excused" while excusing nothing;
+* naming *every* `out` column — the resulting diff compares nothing and
+  passes, which is worse than not wiring the function at all. Leave it to the
+  fixture instead.
+
 ## Fixtures directory (convention, not configuration)
 
 `binoracle verified` treats `fixtures/<fn>.jsonl`, beside the toml, as the

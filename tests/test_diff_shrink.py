@@ -229,3 +229,85 @@ def test_arguments_are_not_written_to_state(synthetic_project):
     would raise. That they do not is the proof they took the stack path."""
     run = make(synthetic_project, fn="argsum")
     run.eval({"x": 3, "y": 4})       # would KeyError if it tried to poke "x"
+
+
+# --- no_port_state ----------------------------------------------------------
+#
+# `diff` is otherwise all-or-nothing per function: one column the port has no
+# state for and the whole routine goes uncompared, however many real columns
+# sit beside it. These pin the mechanism that lets the real ones be compared
+# without letting the excused one be forgotten.
+#
+# The two entries live here rather than in `conftest`'s shared toml because
+# they would share `add`'s address, and `test_verified.py` documents that
+# fixture as having no overlap between generator-bearing functions.
+
+TWO_COLUMN_FNS = """
+[fn.add_ax]
+addr = "1000:0010"
+call = "near-cdecl"
+generator = "gen_add.py"
+in = ["a", "b"]
+out = ["sum", "ax"]
+
+[fn.add_ax_blind]
+addr = "1000:0010"
+call = "near-cdecl"
+generator = "gen_add.py"
+in = ["a", "b"]
+out = ["sum", "ax"]
+no_port_state = ["ax"]
+"""
+
+
+@pytest.fixture
+def two_column_project(synthetic_project):
+    """The synthetic project plus two functions whose second out column the
+    mock shim never answers — one declaring `no_port_state`, one not."""
+    with open(synthetic_project, "a") as f:
+        f.write(TWO_COLUMN_FNS)
+    return synthetic_project
+
+#
+# `diff` is otherwise all-or-nothing per function: one column the port has no
+# state for and the whole routine goes uncompared, however many real columns
+# sit beside it. These four pin the mechanism that lets the real ones be
+# compared without letting the excused one be forgotten.
+
+def test_a_column_the_shim_cannot_answer_is_divergent_without_the_declaration(
+        two_column_project, shim_cmd):
+    """The baseline the declaration exists to fix — and the property it must
+    not weaken: silence is still not agreement for an undeclared column."""
+    run = make(two_column_project, "add_ax")
+    with Shim(shim_cmd) as shim:
+        report = diff.run(run, shim, n=20, seed=1)
+    assert not report.ok
+    assert all(d.fields == ["ax"] for d in report.divergences)
+    assert len(report.divergences) == 20
+
+
+def test_declared_column_is_neither_asked_for_nor_compared(
+        two_column_project, shim_cmd):
+    run = make(two_column_project, "add_ax_blind")
+    with Shim(shim_cmd) as shim:
+        report = diff.run(run, shim, n=20, seed=1)
+    assert report.ok
+    assert report.checked == 20
+
+
+def test_the_summary_says_so_on_a_passing_run(two_column_project, shim_cmd):
+    """A partial comparison that reads like a total one is the failure this
+    mechanism could introduce, so the count is on every line, not in a flag."""
+    run = make(two_column_project, "add_ax_blind")
+    with Shim(shim_cmd) as shim:
+        report = diff.run(run, shim, n=20, seed=1)
+    assert report.summary() == (
+        "20/20 cases match [1/2 columns; no_port_state: ax]")
+
+
+def test_a_declared_column_still_reaches_the_emitted_fixture(two_column_project):
+    """`emit` records what the binary did, which stays true whatever the port
+    can hold. Only `diff` narrows."""
+    cfg = config.load(two_column_project)
+    assert cfg.fns["add_ax_blind"].out == ["sum", "ax"]
+    assert cfg.fns["add_ax_blind"].compared_out == ["sum"]

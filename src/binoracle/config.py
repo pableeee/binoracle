@@ -135,10 +135,37 @@ class FnCfg:
     #: scalar, which is what a hand-written harness naturally produces.
     rust_scalar_out: bool = False
     banner: str | None = None    # emitted "Ground truth:" line override
+    #: Output columns the port has no state behind, so `diff` neither asks the
+    #: shim for them nor compares them. **`emit` is untouched** — the fixture
+    #: still records everything the routine did, because that is a claim about
+    #: the binary and stays true whatever the port looks like.
+    #:
+    #: This exists because `diff` is otherwise all-or-nothing: a routine whose
+    #: fourteen columns include three the port structurally cannot hold could
+    #: not be compared at all, and the eleven real ones went unchecked. The
+    #: alternative on offer was a shim that answers the three from its own
+    #: inputs, which is strictly worse — it buries the non-comparison inside a
+    #: handler where nothing can audit it, and a handler that invents a column
+    #: is testing itself.
+    #:
+    #: The name is deliberately not `ignore`. A column belongs here when the
+    #: port *has no state for it* — a DOS far pointer against a port that
+    #: passes its target as a parameter, a heap node address against Rust
+    #: ownership. It does not belong here because a column is inconvenient or
+    #: noisy: that is a divergence, and divergences are findings.
+    no_port_state: tuple[str, ...] = ()
 
     @property
     def ghidra_name(self) -> str:
         return f"FUN_{self.gseg:04x}_{self.off:04x}"
+
+    @property
+    def compared_out(self) -> list[str]:
+        """`out` minus the columns the port has no state for — what `diff`
+        asks the shim for and compares. Identical to `out` unless the function
+        declares `no_port_state`."""
+        blind = set(self.no_port_state)
+        return [c for c in self.out if c not in blind]
 
 
 @dataclass
@@ -328,6 +355,22 @@ def load(path: str | Path) -> Config:
                     f"takes a type here — {head!r} is a declared variable and "
                     f"carries its own (see docs/config-reference.md)")
             out_cols.append(col)
+        # A misspelled entry here would silently compare everything, which is
+        # the one failure this key must not have: it would read as "three
+        # columns excused" while excusing none, or as a green run that never
+        # ran. Named columns must exist, and the key is pointless without at
+        # least one real column left to compare.
+        blind = list(f_.get("no_port_state", []))
+        for col in blind:
+            if col not in out_cols:
+                raise ValueError(
+                    f"[fn.{name}] no_port_state = {col!r}: not one of this "
+                    f"function's out columns ({', '.join(out_cols)})")
+        if blind and len(blind) == len(out_cols):
+            raise ValueError(
+                f"[fn.{name}] no_port_state names every out column, so a diff "
+                f"would compare nothing and pass. Leave the function unwired "
+                f"instead — the fixture is the right instrument for it.")
         fns[name] = FnCfg(
             name=name,
             gseg=gseg,
@@ -348,6 +391,7 @@ def load(path: str | Path) -> Config:
             rust_scalar_out=bool(emit.get("rust_scalar_out", False)),
             banner=emit.get("banner"),
             pokes=tuple(_parse_pokes(name, f_.get("poke", []))),
+            no_port_state=tuple(blind),
         )
 
     m = doc.get("map", {})

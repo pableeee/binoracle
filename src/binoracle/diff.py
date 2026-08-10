@@ -69,6 +69,12 @@ class DiffReport:
     checked: int = 0
     skipped: int = 0
     divergences: list[Divergence] = field(default_factory=list)
+    #: Columns declared `no_port_state`, and how many were declared out of.
+    #: Carried on the report so the summary can say so on **every** run: a
+    #: partial comparison that reads like a total one is the failure this
+    #: whole mechanism exists to avoid.
+    blind: tuple[str, ...] = ()
+    out_total: int = 0
 
     @property
     def ok(self) -> bool:
@@ -78,9 +84,13 @@ class DiffReport:
         n = self.checked
         bad = len(self.divergences)
         skip = f", {self.skipped} skipped" if self.skipped else ""
+        cols = ""
+        if self.blind:
+            cols = (f" [{self.out_total - len(self.blind)}/{self.out_total} "
+                    f"columns; no_port_state: {', '.join(self.blind)}]")
         if not bad:
-            return f"{n}/{n} cases match{skip}"
-        return f"{n - bad}/{n} cases match — {bad} divergent{skip}"
+            return f"{n}/{n} cases match{skip}{cols}"
+        return f"{n - bad}/{n} cases match — {bad} divergent{skip}{cols}"
 
 
 def compare(oracle_out: dict, port_out: dict, out_cols: list[str],
@@ -120,7 +130,7 @@ def diverges(runner: Runner, shim: Shim, case: dict) -> bool:
     answer = shim.eval(case)
     if answer.skip:
         return False
-    return bool(compare(runner.eval(case), answer.out, runner.fn.out,
+    return bool(compare(runner.eval(case), answer.out, runner.fn.compared_out,
                         runner.cfg.tolerance))
 
 
@@ -132,10 +142,15 @@ def run(runner: Runner, shim: Shim, n: int, seed: int,
     ends early — useful when a port is broken in a way that makes every case
     diverge and you only want the first few.
     """
-    shim.open(runner.fn.name, runner.fn.in_cols, runner.fn.out,
-              runner.setup_data)
+    # The shim is told the *compared* columns, not every declared one. Asking
+    # for a column the port has no state for would leave the handler two bad
+    # options — invent a value, or be reported divergent for staying silent —
+    # so the protocol simply does not ask.
+    cols = runner.fn.compared_out
+    shim.open(runner.fn.name, runner.fn.in_cols, cols, runner.setup_data)
 
-    report = DiffReport()
+    report = DiffReport(blind=runner.fn.no_port_state,
+                        out_total=len(runner.fn.out))
     for i, case in enumerate(runner.cases(n, seed)):
         answer = shim.eval(case)
         if answer.skip:
@@ -143,8 +158,7 @@ def run(runner: Runner, shim: Shim, n: int, seed: int,
             continue
         report.checked += 1
         oracle_out = runner.eval(case)
-        fields = compare(oracle_out, answer.out, runner.fn.out,
-                         runner.cfg.tolerance)
+        fields = compare(oracle_out, answer.out, cols, runner.cfg.tolerance)
         if fields:
             report.divergences.append(
                 Divergence(i, dict(case), oracle_out, answer.out, fields))
