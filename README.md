@@ -62,19 +62,33 @@ reverse-engineering / native port):
 | Scheduled mid-call writes (`poke`), for state a sweep can't otherwise advance | ✅ working ([config](docs/config-reference.md#poke--the-timer-interrupt-a-sweep-does-not-have)) |
 | Machine services for a swept function (`[interrupts]`) — `int 0x21` constants/vectors/memory, incl. an `INT` the target builds on its own stack | 🟡 partial — DOS file I/O and BIOS are deliberately absent and refuse loudly ([docs](docs/interrupts.md)) |
 | Call-site tracing on fault (`--trace-calls`) — a fault names where it stopped, this says how it got there | ✅ working ([gaps](docs/gaps.md) G14) |
+| Disassembly of a function and its callees (`disas`) | ✅ working |
 | Other architectures / loaders / ABIs | ELF/PE remain: one loader each ([architecture](docs/architecture.md)) |
 | Float state, arguments, returns (f32/f64) | ✅ working — bit-exact end to end; x87 arithmetic measured against silicon, and the instructions that disagree are refused rather than recorded ([gaps](docs/gaps.md)) |
 
 ## Install
 
 ```sh
-git clone <this repo> && cd binoracle
+git clone https://github.com/pableeee/binoracle && cd binoracle
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest        # unit tests run anywhere; the golden test needs an sr2pc checkout
+.venv/bin/pytest        # ~300 tests; all but the golden ones run on a bare checkout
 ```
 
 Requires Python ≥ 3.10 and [Unicorn](https://www.unicorn-engine.org/) ≥ 2.0
-(installed automatically).
+(installed automatically, along with [Capstone](https://www.capstone-engine.org/)
+≥ 5.0 — the disassembler `cov`, `disas`, `abi` and `map` decode with). Nothing
+else: plain stdlib otherwise, and dependencies don't get added casually.
+
+Two things about the test suite worth knowing before you trust a green run:
+
+* The end-to-end tests (`diff`, `shrink`, `cov`, `probe`, interrupts) build
+  their own hand-assembled x86 image in a temp dir and drive a mock port shim,
+  so a contributor with no target binary still exercises the whole pipeline.
+* The **golden** tests (`tests/test_golden_sr2pc.py`) are the parity contract:
+  they need a local [sr2pc](../sr2pc) checkout with `build/SR_UNPACKED.EXE`,
+  found via `$SR2PC_ROOT`, and *skip* without one. A skip is not a pass — if
+  you touched the runner, an ABI, the state map or an emitter, run them for
+  real. No game data is ever committed here ([invariant B3](CLAUDE.md)).
 
 ## Quickstart
 
@@ -143,6 +157,45 @@ const SPEED_VECTORS: &[([i32; 26], [i32; 10])] = &[
     // … one row per swept case: (inputs, what the real binary did)
 ];
 ```
+
+## Commands
+
+Ten subcommands, each answering one question. All of them take
+`-c/--config` (default `./oracle.toml`); the sweeping ones take `-n` (cases,
+default 240) and `--seed` (default 0).
+
+| Command | The question it answers | |
+|---|---|---|
+| `run <fn>` | What does the binary do with these inputs? | |
+| `emit <fn>` | Give me that as a fixture my port's tests can hold. | |
+| `diff <fn> --shim` | Does my port still agree, over cases no fixture contains? | [↓](#live-diff-and-shrinking-a-failure) |
+| `shrink <fn> --case` | What is the *smallest* input that still diverges? | [↓](#live-diff-and-shrinking-a-failure) |
+| `cov <fn>` | Did the sweep actually enter the whole function? | [↓](#is-your-sweep-actually-exhaustive) |
+| `probe <fn>` | Which globals does this routine read and write? | [↓](#what-does-this-function-even-touch) |
+| `abi <fn>` | How is it really called — and does my declaration agree? | [↓](#how-is-this-function-called) |
+| `disas <fn> [--depth N]` | What do it and its callees look like, with names? | [↓](#how-is-this-function-called) |
+| `map` | What is in this binary that I have never looked at? | [↓](#whats-in-here-and-what-havent-we-looked-at) |
+| `verified [--baseline]` | What share of the image is *actually* proven? | [↓](#how-much-of-this-is-actually-proven) |
+
+Three of them are exit-code gates, so they drop straight into CI:
+
+* `diff` exits **1** when the port disagrees with the binary (**2** on a shim
+  error, which is a different problem and shouldn't read as a test failure).
+* `abi` exits **1** when the binary contradicts the declared convention.
+* `verified` exits **1** when a `--baseline` is given and the numbers went
+  backwards.
+
+Two flags are opt-in rather than always-on, because each installs a
+per-instruction hook and most sweeps need neither:
+
+* `--check-abi` (on `run` and `emit`) verifies the declared calling convention
+  against the binary before sweeping, and refuses on a contradiction. Cheap
+  insurance the first time a function is swept, and the first thing to reach
+  for when a fixture looks wrong for no reason.
+* `--trace-calls[=DEPTH]` (on `run`, `emit` and `diff`) makes a fault report
+  the last DEPTH call/return sites that led there, instead of only the CS:IP
+  it died at. Pass `-n 1` alongside it — a trace isolates *one* fault; it is
+  not something to read beside 240 passing cases.
 
 ## Live diff, and shrinking a failure
 
@@ -230,6 +283,58 @@ held, and often runs away and faults. Everything probe then shows is what
 *ran*, not what that function does. When every case faults, reach for
 `binoracle abi` to settle the convention before believing the address list.
 
+## How is this function called?
+
+Every other command is downstream of getting the calling convention right,
+and a wrong one doesn't error — it silently reads arguments from the wrong
+place and records plausible garbage. `binoracle abi` doesn't take your word
+for it: it sweeps the function under an instruction trace and reports which
+registers and stack slots were **read before they were written**, which is
+the machine's own definition of an incoming argument.
+
+```
+$ binoracle abi rpm_to_speed
+rpm_to_speed — 290 case(s), 9/9 blocks reached
+  stack arguments, above the return address: +0x4
+  saved and restored (not arguments): ebp, esi
+
+  declared: far-cdecl
+  evidence: stack16
+```
+
+One argument at `+0x4`, `bp`/`si` merely preserved, and the evidence agrees
+with the declaration — so it exits 0. When it doesn't, the verdict line is
+marked `<-- CONTRADICTS the config` and the exit code is 1. The report also
+states what it *couldn't* see: blocks that never ran (an argument read only
+there is invisible to it), frame reads it could not place, and the honest
+non-answer for a function that takes nothing — which looks identical under
+every convention, so checking it proves nothing. Pass `--check-abi` to `run`
+or `emit` to fold the check in before a sweep.
+
+When the answer is "I need to look at the code", `binoracle disas` prints the
+function with its basic-block structure marked, resolving callee names out of
+your project's own notes:
+
+```
+$ binoracle disas rpm_to_speed
+rpm_to_speed  (FUN_1001_ce9c)
+-----------------------------
+  9 block(s), 35 instruction(s). '>' marks a block leader.
+
+  > 1001:ce9c  push bp
+    1001:ce9d  mov bp, sp
+    1001:ce9f  push si
+    1001:cea0  mov si, word ptr [bp + 6]
+    1001:cea3  or si, si
+    1001:cea5  jg 0xceae
+  > 1001:cea7  sub ax, ax
+  ...
+```
+
+`--depth 1` follows the calls too, which is usually what you want: a short
+wrapper's substance is entirely in its callees. It accepts a raw `<seg>:<off>`
+as well as a declared name, so an unidentified routine needs no config entry.
+
 ## What's in here, and what haven't we looked at?
 
 Every command above asks about a function you already know about. `binoracle
@@ -267,6 +372,96 @@ Unnamed globals get provisional names derived only from *who touches them*
 (`p_move_other_car_shared3_r1`), never from what the code appears to mean.
 Curated names live in your repo and are read back in.
 
+## How much of this is actually proven?
+
+"We have 40 oracle fixtures" is a number about your effort, not about the
+binary. `binoracle verified` answers the question a port actually has —
+*what fraction of this image has been executed and compared* — and it counts
+in **bytes**, because bytes are a fact and function counts are a guess:
+
+```
+$ binoracle verified -n 16
+verified bytes, 16 case(s) per function, seed 0
+  2175 / 288912 image bytes (0.8%)
+  2175 / 2577 bytes in oracled functions (84.4%)
+
+  fn                       bytes  reached    blocks  tier
+  powertrain_step            766    86.7%     64/79  exercised
+  traffic_mover              899    67.7%     69/99  exercised
+  career_eligibility         162   100.0%     24/24  exercised
+  ...
+
+4 function(s) with unexercised bytes — the actionable list, in the shape `map`
+uses for unclaimed regions:
+  traffic_mover: 290 byte(s) never executed (30 block(s))
+  powertrain_step: 102 byte(s) never executed (15 block(s))
+
+caveats:
+  - the image denominator includes data, which cannot be verified — it is a
+    floor, not a target
+  - 7 function(s) are only `exercised` — the oracle ran those bytes, but
+    nothing has compared a port against them (no fixture committed, no shim
+    diffed)
+```
+
+(That run is against this repo's own 7-function regression config in
+`golden/sr2pc/`, not sr2pc's live oracle — so the 0.8% is a property of the
+fixture, not of the port.)
+
+That last caveat is the point of the **tier** column. Running a byte under
+emulation is not verifying it; `exercised` is only promoted to `diffed` when a
+`--shim` actually agreed on those cases. The two denominators are deliberately
+both printed: the first is small and stays small (most of an image is data and
+C runtime), the second is the one you can move.
+
+With `--baseline FILE` it writes the numbers on first run and compares against
+them afterwards, exiting 1 if they went backwards — a ratchet, so a refactor
+that quietly stops covering a branch fails CI instead of going unnoticed.
+
+## When the function asks the machine for something
+
+Sooner or later a swept routine issues an `int 0x21` — and until something
+answers, it dies. `[interrupts]` declares what the machine is allowed to say
+back ([docs/interrupts.md](docs/interrupts.md)):
+
+```toml
+[interrupts]
+services = ["constants", "vectors", "memory"]   # int 0x21 families to answer
+version  = "6.22"                               # AH=0x30
+drive    = "C"                                  # AH=0x19
+
+[interrupts.heap]                               # what AH=0x48 allocates from
+seg   = 0x8000
+paras = 0x1000
+```
+
+Three things make this less trivial than "stub out `int 21h`":
+
+* **The `INT` often isn't in the image.** Every C-level DOS call in a
+  Borland-built program goes through `int86`, which takes the interrupt number
+  as a *runtime argument* and assembles `INT n; RETF` onto its own stack frame
+  before far-calling into it. binoracle traps on the executed instruction, so
+  a stub built on the stack a microsecond earlier is serviced like any other —
+  which is why a *drawing* routine that dies on what looks like a DOS problem
+  starts working.
+* **Nothing is serviced by default, and nothing is faked.** DOS file I/O and
+  the BIOS interrupts are absent on purpose: a call to one raises, naming the
+  service, the site, whether the instruction was in the image or built at
+  runtime, and what to add — rather than returning a plausible zero that would
+  poison a fixture ([invariant B6](CLAUDE.md)).
+* **The clock is a constant, on purpose.** `AH=0x2c` never reads the host's
+  time. A fixture whose rows depend on when the sweep ran is not reproducible,
+  and reproducibility is ABI here — same seed and *n*, byte-identical fixture.
+
+Declaring the section with no `services` at all is already worth doing:
+interrupts get trapped, so an unanswered one raises with the service, the site
+and the remedy named, instead of faulting at whatever address the CPU wandered
+off to.
+
+Whatever the machine did answer is printed to stderr after every sweep, one
+line per distinct `(interrupt, AH)` pair. A sweep in which the machine spoke
+on the routine's behalf has to say so somewhere you'll see it.
+
 ## Documentation
 
 | Doc | What's in it |
@@ -274,9 +469,15 @@ Curated names live in your repo and are read back in.
 | [docs/architecture.md](docs/architecture.md) | The four protocols, data flow, design decisions and their scars |
 | [docs/config-reference.md](docs/config-reference.md) | Every `oracle.toml` key |
 | [docs/generators.md](docs/generators.md) | The generator contract, with the SR2 powertrain as the worked example |
-| [docs/shim-protocol.md](docs/shim-protocol.md) | The live-diff protocol a port implements (M3, spec ahead of code) |
+| [docs/shim-protocol.md](docs/shim-protocol.md) | The live-diff protocol a port implements — normative: code follows the doc |
+| [docs/interrupts.md](docs/interrupts.md) | What the machine will answer for a swept function, and what is deliberately absent |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones with exit criteria |
 | [docs/gaps.md](docs/gaps.md) | What the tool can't do, and what it assumes without having checked |
+| [CLAUDE.md](CLAUDE.md) | The invariants (B1–B10) any change has to hold, and the repository layout |
+
+`docs/gaps.md` is the one to read before trusting a number: every instrument
+here reports what it could *not* see rather than folding it into a
+denominator, and that file is where those shortfalls are catalogued.
 
 ## What binoracle is not
 

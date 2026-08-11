@@ -219,9 +219,9 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `config.py` | oracle.toml → typed `Config`; factories for Target/StateMap/Abi |
 | `target.py` | `Layout` + `Target`: the address model |
 | `state.py` | type/location grammar, `StateMap`, typed reads/writes |
-| `loaders/` | binary file → load-module bytes (`mz`, `flat`) |
-| `backends/` | the Backend protocol; `unicorn16` |
-| `abi/` | the Abi protocol; `cdecl16` (near + far) |
+| `loaders/` | binary file → load-module bytes (`mz`, `le` for DOS/4GW) |
+| `backends/` | the Backend protocol; `unicorn16` (real mode), `unicorn32` (flat) |
+| `abi/` | the Abi protocol; `cdecl16` (near + far), `flat32` (cdecl32 + Watcom register) |
 | `intr.py` | machine services a swept function may ask for (docs/interrupts.md) |
 | `runner.py` | `Runner` (evaluate one case) + the sweep loop; `MemView`/`RegionView` (what generators see) |
 | `fixture.py` | canonical JSONL fixture format |
@@ -232,9 +232,13 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `shrink.py` | minimize a divergent case |
 | `cov.py` | static CFG discovery + sweep coverage |
 | `probe.py` | which state a function reads and writes |
+| `disas.py` | static disassembly of a function and its callees (the only command that runs nothing) |
+| `abicheck.py` | determines the calling convention from the binary instead of trusting the config |
+| `verified.py` | verified-byte share, tiers, and the CI baseline ratchet |
+| `denylist.py` | instructions the emulator does not compute like hardware, so a run using one is refused rather than recorded |
 | `atlas.py` | whole-binary inventory: call graph, globals, dispositions |
 | `emit/datamap.py` | renders an atlas as the document a project commits |
-| `cli.py` | `binoracle run/emit/diff/shrink/cov/probe` |
+| `cli.py` | `binoracle run/emit/diff/shrink/cov/disas/probe/abi/map/verified` |
 
 ## Observation must not change the result
 
