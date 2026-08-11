@@ -77,6 +77,85 @@ def test_console_output_is_captured(dos_project):
     assert bytes(r.backend.intr.console) == b"A"
 
 
+class FakeCpu:
+    """The `Cpu` window, over a dict and a bytes blob.
+
+    The image tests above are end to end and cost an assembled function each;
+    these two handlers are pure register/memory transforms with an edge worth
+    naming, so they are exercised directly. Anything a handler is allowed to
+    do (`intr.Cpu`) is here — the point of that protocol being narrow.
+    """
+
+    def __init__(self, regs, mem=b""):
+        self.regs, self.mem = dict(regs), mem
+        self.flags = {}
+
+    def get(self, reg):
+        return self.regs.get(reg, 0)
+
+    def set(self, reg, value):
+        self.regs[reg] = value
+
+    def mem_read(self, lin, n):
+        return self.mem[lin:lin + n].ljust(n, b"\0")
+
+    def mem_write(self, lin, data):
+        raise AssertionError("these handlers do not write memory")
+
+    def set_cf(self, value):
+        self.flags["cf"] = value
+
+    def set_zf(self, value):
+        self.flags["zf"] = value
+
+    def push(self, word):
+        raise AssertionError("these handlers do not push")
+
+    def where(self):
+        return "fake:0000"
+
+
+class FakeMachine:
+    def __init__(self, drive=2):
+        self.console = bytearray()
+        self.cfg = intr.IntrCfg(drive=drive)
+
+
+def test_display_string_is_captured_not_ignored():
+    """AH=0x09 lands in the same console buffer AH=0x06 writes to.
+
+    Servicing rather than ignoring is the whole point: a fixture that prints
+    an error message should say so, not look like a routine that quietly took
+    a different branch.
+    """
+    m = FakeMachine()
+    cpu = FakeCpu({"ds": 0x10, "dx": 0x4}, mem=b"\0" * 0x104 + b"oops$after")
+    intr.DOS[0x09][1](m, cpu)
+    assert bytes(m.console) == b"oops"     # stops at `$`, does not include it
+    assert cpu.get("al") == ord("$")       # what real DOS leaves behind
+
+
+def test_display_string_without_a_terminator_is_bounded():
+    """A routine called with cold arguments points DX at nothing in
+    particular. Walking to the end of the segment would return a megabyte of
+    image bytes as if they were a message, so it truncates and says so."""
+    m = FakeMachine()
+    cpu = FakeCpu({"ds": 0, "dx": 0}, mem=b"x" * 4096)
+    intr.DOS[0x09][1](m, cpu)
+    assert bytes(m.console) == b"x" * 1024 + b"<unterminated>"
+
+
+def test_select_disk_answers_a_drive_count():
+    """AH=0x0e is why this family cannot be `ignore`d wholesale: it returns
+    a value in AL that Borland's `_dos_setdrive` hands straight to its
+    caller. Ignored, it would return whatever AL held and be recorded as
+    fact — B6 through the front door."""
+    m = FakeMachine(drive=2)               # C:
+    cpu = FakeCpu({"dl": 0})
+    intr.DOS[0x0E][1](m, cpu)
+    assert cpu.get("al") == 3              # the configured drive always exists
+
+
 # ---------------------------------------------------------------------------
 # Memory
 

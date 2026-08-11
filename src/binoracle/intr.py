@@ -162,10 +162,51 @@ def _console_io(m: "Machine", cpu: Cpu) -> None:
     cpu.set_zf(False)
 
 
+def _display_string(m: "Machine", cpu: Cpu) -> None:
+    """AH=0x09 — write the `$`-terminated string at DS:DX to stdout.
+
+    Serviced rather than ignored, and the difference is the point. `ignore`
+    would make the call vanish; this records what was printed in the same
+    console buffer AH=0x06 writes to, so a fixture that prints an error
+    message says so instead of looking like a routine that took a different
+    branch. It is also the honest reading of the call: it has no result the
+    caller reads back beyond AL, which real DOS sets to `$`.
+
+    Bounded at 1 KB. A missing terminator in a routine called with cold
+    arguments would otherwise walk the whole segment and return a megabyte of
+    whatever the image holds — the string is diagnostic, not data, so a
+    truncation marker is worth more here than either a fault or the walk.
+    """
+    lin = (cpu.get("ds") << 4) + cpu.get("dx")
+    blob = cpu.mem_read(lin, 1024)
+    end = blob.find(b"$")
+    m.console.extend(blob[:end] if end >= 0 else blob + b"<unterminated>")
+    cpu.set("al", ord("$"))
+
+
 def _stdin_status(m: "Machine", cpu: Cpu) -> None:
     """AH=0x0b — AL=0xFF if a character is waiting, 0x00 if not. Always 0x00,
     for the same reason AH=0x06's read half returns nothing."""
     cpu.set("al", 0x00)
+
+
+def _select_disk(m: "Machine", cpu: Cpu) -> None:
+    """AH=0x0e — set the default drive to DL, and answer with how many
+    logical drives exist.
+
+    The set half is a no-op: nothing in this machine reads a default drive,
+    because the filesystem calls that would are deliberately unimplemented.
+    The answer half is why this cannot be `ignore`d — DOS returns the drive
+    count in AL, and Borland's `_dos_setdrive` hands it straight back to its
+    caller. An ignored call would return whatever AL happened to hold and the
+    sweep would record it as fact.
+
+    The count is `drive + 1`, so the configured drive is always a drive that
+    exists. Declaring a separate count would be a second number to keep
+    consistent with the first, and nothing has been observed reading it for
+    anything but a bounds check.
+    """
+    cpu.set("al", m.cfg.drive + 1)
 
 
 def _current_drive(m: "Machine", cpu: Cpu) -> None:
@@ -268,7 +309,9 @@ def _resize(m: "Machine", cpu: Cpu) -> None:
 DOS: dict[int, tuple[str, Handler, str]] = {
     0x00: ("constants", _terminate, "terminate"),
     0x06: ("constants", _console_io, "direct console I/O"),
+    0x09: ("constants", _display_string, "display string"),
     0x0B: ("constants", _stdin_status, "check stdin status"),
+    0x0E: ("constants", _select_disk, "select disk"),
     0x19: ("constants", _current_drive, "current drive"),
     0x2A: ("constants", _get_date, "get date"),
     0x2C: ("constants", _get_time, "get time"),
