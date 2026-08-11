@@ -94,6 +94,23 @@ exist in the wild and are the generalization targets:
 Neither is scheduled; the point of the protocol is that adding one touches
 nothing above this seam.
 
+#### Optional: interrupt services
+
+A function that asks the machine for something — DOS, BIOS — has nothing to
+ask. `Unicorn16Backend.install_interrupts(machine)` is the optional capability
+that gives it an answer: a `UC_HOOK_INTR` in front of every `INT`, dispatching
+to an `intr.Machine` built from the config's `[interrupts]`. Installed only
+when a config declares the section.
+
+The seam is placed at the *backend* rather than inside the ABI because the
+trap is a property of the machine, not of the calling convention, and because
+the hook has to see an `INT` **the program assembled at runtime** — Borland's
+`int86` trampoline builds `INT n; RETF` on its own stack frame from an integer
+argument, so no scan of the image can find the instruction. Trapping on the
+executed instruction rather than on an address gets that for free.
+`docs/interrupts.md` is the normative document: what is serviced, what is
+deliberately absent, and the B8 measurement that justified the hook.
+
 `call()`'s return type stays a single int on purpose — every caller relies on
 that. One optional extension exists alongside it: a backend may set
 `last_regs` (a `dict[str, int]`) after `call()` returns, for the one case
@@ -205,6 +222,7 @@ cost real debugging time there. They're encoded in defaults and docstrings:
 | `loaders/` | binary file → load-module bytes (`mz`, `flat`) |
 | `backends/` | the Backend protocol; `unicorn16` |
 | `abi/` | the Abi protocol; `cdecl16` (near + far) |
+| `intr.py` | machine services a swept function may ask for (docs/interrupts.md) |
 | `runner.py` | `Runner` (evaluate one case) + the sweep loop; `MemView`/`RegionView` (what generators see) |
 | `fixture.py` | canonical JSONL fixture format |
 | `emit/` | fixture renderers; `rust` (const tables) |

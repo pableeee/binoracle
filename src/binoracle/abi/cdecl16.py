@@ -25,6 +25,8 @@ from __future__ import annotations
 import struct
 from typing import TYPE_CHECKING
 
+from ..intr import Terminated, Unserviced
+
 if TYPE_CHECKING:
     from ..config import FnCfg
     from ..backends.unicorn16 import Unicorn16Backend
@@ -72,6 +74,14 @@ class Cdecl16:
         uc.reg_write(UC_X86_REG_IP, fn.off)
         try:
             uc.emu_start(func_lin, sent_lin, count=fn.max_insns)
+        except (Unserviced, Terminated) as e:
+            # Raised inside the interrupt hook and propagated out of
+            # `emu_start`. It already says which service and where; all this
+            # adds is whose call it was, and the call trace if one is armed —
+            # the same treatment a fault gets, because "unserviced int 0x21
+            # AH=0x3d" is only actionable once you know which of the four
+            # nested calls asked for it.
+            raise type(e)(f"{fn.name}: {e}{_trace_suffix(backend)}") from None
         except UcError as e:
             ip = uc.reg_read(UC_X86_REG_IP)
             cs = uc.reg_read(UC_X86_REG_CS)

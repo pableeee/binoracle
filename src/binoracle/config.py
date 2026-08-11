@@ -9,6 +9,7 @@ Full schema reference: docs/config-reference.md.
 
 from __future__ import annotations
 
+import datetime
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 from .target import Layout, Target
 from .state import StateMap
+from .intr import IntrCfg
+from . import intr as intr_mod
 from . import loaders
 
 
@@ -80,6 +83,101 @@ def _parse_pokes(fn_name: str, raw) -> list[Poke]:
         out.append(Poke(int(item["after"]), str(item["var"]),
                         int(item["value"])))
     return out
+
+
+def _parse_intr_ref(text: str) -> tuple[int, int | None]:
+    """`"0x10"` -> whole interrupt, `"0x21/0x3d"` -> that one AH."""
+    head, sep, ah = str(text).partition("/")
+    try:
+        return int(head, 16 if "x" in head.lower() else 10), (
+            int(ah, 16 if "x" in ah.lower() else 10) if sep else None)
+    except ValueError:
+        raise ValueError(
+            f"[interrupts] ignore = {text!r}: want an interrupt number "
+            f"(\"0x10\") or an interrupt/AH pair (\"0x21/0x3d\")") from None
+
+
+def _parse_interrupts(doc: dict, arch: str) -> IntrCfg | None:
+    """`[interrupts]` -> IntrCfg. Absent section -> None (nothing installed).
+
+    Every value an answer is built from is validated here rather than at the
+    first `INT`: a sweep that runs for a minute and then dies on a malformed
+    date has told the user nothing they could not have known at load time.
+    """
+    if "interrupts" not in doc:
+        return None
+    sec = doc["interrupts"]
+    if arch != "x86-16":
+        raise ValueError(
+            f"[interrupts] is x86-16 only; arch = {arch!r} has no backend that "
+            f"can service one. Declaring services that silently never run "
+            f"would be worse than the fault they were meant to replace.")
+    unknown = set(sec) - {"services", "ignore", "version", "date", "time",
+                          "drive", "heap"}
+    if unknown:
+        raise ValueError(f"[interrupts] unknown key(s) "
+                         f"{', '.join(sorted(unknown))}")
+
+    services = tuple(sec.get("services", []))
+    for s in services:
+        if s not in intr_mod.SERVICES:
+            raise ValueError(
+                f"[interrupts] services = {s!r}: unknown family (have: "
+                f"{', '.join(intr_mod.SERVICES)}). A misspelling here would "
+                f"leave the family unserviced and look enabled.")
+
+    ignore = tuple(_parse_intr_ref(t) for t in sec.get("ignore", []))
+
+    version = str(sec.get("version", "6.22"))
+    try:
+        major, minor = (int(p) for p in version.split(".", 1))
+    except ValueError:
+        raise ValueError(f"[interrupts] version = {version!r}: want "
+                         f"\"<major>.<minor>\", e.g. \"6.22\"") from None
+
+    date_text = str(sec.get("date", "1994-01-01"))
+    try:
+        y, mo, d = (int(p) for p in date_text.split("-"))
+        datetime.date(y, mo, d)
+    except ValueError:
+        raise ValueError(f"[interrupts] date = {date_text!r}: want "
+                         f"\"YYYY-MM-DD\"") from None
+
+    time_text = str(sec.get("time", "12:00:00.00"))
+    try:
+        hms, _, hundredths = time_text.partition(".")
+        h, mi, s = (int(p) for p in hms.split(":"))
+        cs = int(hundredths) if hundredths else 0
+        if not (0 <= h < 24 and 0 <= mi < 60 and 0 <= s < 60 and 0 <= cs < 100):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"[interrupts] time = {time_text!r}: want "
+                         f"\"HH:MM:SS\" or \"HH:MM:SS.hh\"") from None
+
+    drive = sec.get("drive", "C")
+    if isinstance(drive, str):
+        letter = drive.rstrip(":").upper()
+        if len(letter) != 1 or not letter.isalpha():
+            raise ValueError(f"[interrupts] drive = {drive!r}: want a drive "
+                             f"letter (\"C\") or a 0-based number")
+        drive = ord(letter) - ord("A")
+
+    heap = sec.get("heap", {})
+    extra = set(heap) - {"seg", "paras"}
+    if extra:
+        raise ValueError(f"[interrupts.heap] unknown key(s) "
+                         f"{', '.join(sorted(extra))}")
+    if heap and not {"seg", "paras"} <= set(heap):
+        raise ValueError("[interrupts.heap] needs both `seg` and `paras`: an "
+                         "arena with no size hands out memory it does not have")
+
+    return IntrCfg(
+        services=services, ignore=ignore,
+        version=(major, minor), date=(y, mo, d), time=(h, mi, s, cs),
+        drive=int(drive),
+        heap_seg=int(heap["seg"]) if heap else None,
+        heap_paras=int(heap.get("paras", 0)),
+    )
 
 
 @dataclass(frozen=True)
@@ -179,6 +277,10 @@ class Config:
     #: when emitting a fixture: a fixture records what the original did,
     #: exactly (docs/gaps.md U4).
     tolerance: dict[str, int] = field(default_factory=dict)
+    #: `[interrupts]` — the machine services a swept function may ask for.
+    #: `None` when the section is absent, which is the overwhelming majority
+    #: of configs: nothing is installed and an `INT` faults exactly as before.
+    interrupts: IntrCfg | None = None
     fns: dict[str, FnCfg] = field(default_factory=dict)
     # `[map]` — the whole-binary atlas (see atlas.py). Optional; only `map`
     # reads these.
@@ -434,6 +536,7 @@ def load(path: str | Path) -> Config:
 
     return Config(root=root, target=target, regions=regions,
                   structs=structs, words=words, fns=fns, tolerance=tolerance,
+                  interrupts=_parse_interrupts(doc, arch),
                   map_seeds=_resolve(root, m["seeds"]) if "seeds" in m else None,
                   map_names=_resolve(root, m["names"]) if "names" in m else None,
                   map_out=_resolve(root, m["out"]) if "out" in m else None,

@@ -43,6 +43,11 @@ class Backend(Protocol):
     # and fail loudly (not silently) when it is missing — see `arm_pokes`,
     # `trace_calls` in unicorn16.py for the pattern.
     #
+    # install_interrupts(machine): route trapped INTs to an `intr.Machine`,
+    # and expose it as `.intr` so the runner can report what it answered.
+    # `unicorn16` implements it; `make()` installs one only when the config
+    # declares `[interrupts]` (docs/interrupts.md).
+    #
     # last_regs: dict[str, int] | None, set by `call()` after it returns
     # (kept as an attribute rather than widening this method's return type,
     # since only a `call:seg=..,off=..` struct base — state.py — needs it).
@@ -59,7 +64,17 @@ def make(cfg: "Config", target: "Target", fn: "FnCfg" = None) -> Backend:
     abi = cfg.abi(fn)
     if cfg.target.arch == "x86-16":
         from .unicorn16 import Unicorn16Backend
-        return Unicorn16Backend(target, abi)
+        backend = Unicorn16Backend(target, abi)
+        # Only when the config asked for it. An always-installed hook would
+        # change nothing measurable (720 golden SR2 cases are byte-identical
+        # with one installed — B8's required check, recorded in
+        # docs/interrupts.md), but binoracle services what a config declares
+        # and nothing else, and a target with no `[interrupts]` section keeps
+        # the fault it had.
+        if cfg.interrupts is not None:
+            from ..intr import Machine
+            backend.install_interrupts(Machine(cfg.interrupts))
+        return backend
     if cfg.target.arch == "x86-32":
         from .unicorn32 import Unicorn32Backend
         return Unicorn32Backend(target, abi)

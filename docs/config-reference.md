@@ -44,6 +44,59 @@ no segments.
 | `sp` | no | `0xff00` | Initial SP, descending. Keep above the data your calls touch. Segmented only — a flat target's stack is placed above the image. |
 | `stack_size` | no | `0x40000` | Flat only: bytes reserved above the image for the stack. |
 
+## `[interrupts]`
+
+What the swept function may ask the *machine* for. Absent — as it is in
+almost every config — nothing is installed and an `INT` faults exactly as it
+always did. Present, every interrupt the function issues is trapped, and
+answered only if declared. x86-16 only; declaring it under `arch = "x86-32"`
+is refused rather than ignored.
+
+```toml
+[interrupts]
+services = ["constants", "vectors", "memory"]   # int 0x21 families to answer
+version  = "6.22"                # AH=0x30
+date     = "1996-04-01"          # AH=0x2a
+time     = "12:00:00.00"         # AH=0x2c
+drive    = "C"                   # AH=0x19 (a letter, or a 0-based number)
+ignore   = ["0x10", "0x21/0x44"] # perform no action, return success
+
+[interrupts.heap]                # the arena AH=0x48/0x49/0x4a allocates from
+seg   = 0x8000
+paras = 0x1000
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `services` | `[]` | Families answered on `int 0x21`: `"constants"` (version, date, time, drive, console, terminate), `"vectors"` (set/get interrupt vector), `"memory"` (allocate/free/resize). An unknown name is refused — a misspelling would leave the family unserviced and look enabled. |
+| `version` | `"6.22"` | Reported by `AH=0x30` as AL=major, AH=minor. |
+| `date` | `"1994-01-01"` | Reported by `AH=0x2a`, day of week included. |
+| `time` | `"12:00:00.00"` | Reported by `AH=0x2c`. |
+| `drive` | `"C"` | Reported by `AH=0x19`. |
+| `ignore` | `[]` | `"0x10"` (whole interrupt) or `"0x21/0x3d"` (that one `AH`): trapped, counted, and nothing done. Read the warning below. |
+| `heap.seg` / `heap.paras` | — | Region `AH=0x48` allocates from, in real segments and paragraphs. Both or neither. It has to be memory nothing else uses, and only the config knows where that is. |
+
+Declaring the section with no `services` at all is legitimate and does
+something useful: interrupts are trapped, so an unanswered one raises with
+the service, the site and the remedy named, instead of faulting at whatever
+address the CPU wandered to.
+
+**The declared clock is a constant, deliberately.** `AH=0x2c` never reads the
+host's time. A fixture whose rows depend on when the sweep ran is not
+reproducible, and B2 makes reproducibility ABI.
+
+**`ignore` is the sharpest edge in this file.** An ignored service that the
+routine reads a *result* from returns whatever the registers happened to hold,
+and the sweep records it as fact — B6's silent-garbage failure, arriving with
+a declaration behind it. Ignore an interrupt for its side effect (a video call
+whose pixels the oracle does not read); never for its answer. Ignored calls
+are counted apart from serviced ones everywhere they are reported, because
+"answered by declaration" and "deliberately did nothing" are different claims.
+
+The full picture — what is implemented, what is deliberately absent, and the
+measurement that decides whether DOS file I/O is ever needed — is
+[`docs/interrupts.md`](interrupts.md).
+
 ## `[region.<name>]`
 
 Named segments outside DGROUP that generators write raw (course arrays,

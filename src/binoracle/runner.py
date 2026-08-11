@@ -288,6 +288,15 @@ def run(cfg: Config, fn_name: str, n: int, seed: int,
     for case in runner.cases(n, seed):
         rows.append((case, runner.eval(case)))
 
+    # What the machine answered on the function's behalf. Recorded in the
+    # fixture, because a sweep in which DOS was asked 480 questions is a
+    # different claim about the routine than one in which it was asked none,
+    # and nothing else in the file says so (B8). Omitted entirely when nothing
+    # was trapped, so every config that declares no `[interrupts]` — which is
+    # all of them today — emits the bytes it always did (B1).
+    machine = getattr(runner.backend, "intr", None)
+    services = machine.summary() if machine is not None else {}
+
     meta = {
         "binoracle": FORMAT_VERSION,
         "fn": fn_name,
@@ -300,7 +309,25 @@ def run(cfg: Config, fn_name: str, n: int, seed: int,
         "out": fn.out,
         "setup": setup_data,
     }
+    if services:
+        meta["interrupts"] = services
     return Fixture(meta, rows)
+
+
+def interrupt_report(fx: Fixture) -> str:
+    """The machine-services histogram a sweep produced, one line per distinct
+    `(interrupt, AH)`. Empty string when the function never asked the machine
+    for anything, which is the normal case."""
+    services = fx.meta.get("interrupts") or {}
+    lines = []
+    for kind, label in (("serviced", ""), ("ignored", " [ignored]")):
+        for name, n in sorted(services.get(kind, {}).items(),
+                              key=lambda kv: (-kv[1], kv[0])):
+            lines.append(f"  {n:>6}  {name}{label}")
+    printed = services.get("console_bytes")
+    if printed:
+        lines.append(f"  {printed:>6}  bytes written to the console")
+    return "\n".join(lines)
 
 
 def summarize(fx: Fixture) -> str:
@@ -317,4 +344,11 @@ def summarize(fx: Fixture) -> str:
         changed = sum(1 for i, o in fx.rows if o[out_name] != i[in_name])
         if changed:
             parts.append(f"{changed} changed {label(out_name)}")
+    services = fx.meta.get("interrupts") or {}
+    serviced = sum(services.get("serviced", {}).values())
+    ignored = sum(services.get("ignored", {}).values())
+    if serviced:
+        parts.append(f"{serviced} machine service(s)")
+    if ignored:
+        parts.append(f"{ignored} interrupt(s) ignored by declaration")
     return f"{len(fx.rows)} vectors" + ("; " + ", ".join(parts) if parts else "")

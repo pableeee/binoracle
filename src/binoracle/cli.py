@@ -24,7 +24,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, config, emit, runner
+from . import __version__, config, emit, intr, runner
 from . import probe as probe_defaults
 
 
@@ -180,6 +180,12 @@ def main(argv: list[str] | None = None) -> int:
         return _main(argv)
     except config.UnknownFunction as e:
         print(f"binoracle: {e.args[0]}", file=sys.stderr)
+        return 2
+    except (intr.Unserviced, intr.Terminated) as e:
+        # These already carry the function, the service, the site and the
+        # remedy (intr.Machine._explain). A traceback on top of that is
+        # decoration in front of the one paragraph worth reading.
+        print(f"binoracle: {e}", file=sys.stderr)
         return 2
 
 
@@ -365,6 +371,16 @@ def _main(argv: list[str] | None = None) -> int:
 
     fx = runner.run(cfg, args.fn, n=args.n, seed=args.seed,
                     trace_calls=getattr(args, "trace_calls", None))
+
+    # Printed for both `run` and `emit`, and on stderr, so that `emit -o -`
+    # still writes nothing but the fixture to stdout. A sweep in which the
+    # machine answered on the routine's behalf has to say so somewhere a
+    # reader will see it (B8) — a count buried in the fixture header is not
+    # that place.
+    services = runner.interrupt_report(fx)
+    if services:
+        print("machine services used by this sweep:", file=sys.stderr)
+        print(services, file=sys.stderr)
 
     if args.cmd == "run":
         print(runner.summarize(fx))

@@ -566,8 +566,11 @@ cannot execute faithfully.
   emulator involved. This is the test of the Backend seam.
 * **Trace backend** — externally-driven debugger emulator (dosbox-x pty
   shape, absorbing SkyRoads' harness) for state too entangled to synthesize.
-* **INT/syscall stubbing** — a backend hook table, first time a target needs
-  mid-call DOS services.
+* **INT/syscall stubbing** — 🟡 landed for `int 0x21` constants, vectors and
+  memory, plus the stack-built `INT` that Borland's `int86` trampoline
+  assembles at runtime (`docs/interrupts.md`, gaps.md G6). DOS file I/O and
+  the BIOS interrupts are not implemented and are waiting on a measurement,
+  not on a decision.
 * **Visual oracle** — framebuffer capture + pixel diff. A different
   discipline; if it ever lands it's a separate subcommand family, and it is
   explicitly not on the critical path.

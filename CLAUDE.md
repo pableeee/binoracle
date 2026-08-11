@@ -62,7 +62,7 @@ fixtures the reimplementation is tested against. Start with
 | `src/binoracle/` | the tool (see module map in `docs/architecture.md`) |
 | `golden/sr2pc/` | binoracle's **own** frozen regression fixture (7 functions: 3 for `test_golden_sr2pc.py`'s byte-parity check, 4 more for `test_abicheck.py`'s ABI recovery). NOT sr2pc's live oracle config — that moved to `sr2pc/oracle/` on 2026-08-08 (see sr2pc's `CLAUDE.md` § "Oracle config: planned move out of binoracle"). This directory and sr2pc's oracle now change independently |
 | `tests/` | unit tests (self-contained, incl. hand-assembled x86 in `test_backend_synthetic.py`) + golden parity |
-| `docs/` | architecture, config reference, generator guide, shim protocol, roadmap |
+| `docs/` | architecture, config reference, generator guide, shim protocol, interrupt services, roadmap |
 
 ## Working here
 
@@ -81,7 +81,10 @@ fixtures the reimplementation is tested against. Start with
   three functions on purpose: `add` (plain), `div` (faults when a shrink
   candidate zeroes the divisor), `branchy` (a known 5-block CFG so coverage
   numbers can be asserted exactly). Adding a function means fixing up the
-  offsets *and* the `jl` rel8 displacements.
+  offsets *and* the `jl` rel8 displacements. `dos_project` is a **second**,
+  independent image for the interrupt services (`docs/interrupts.md`),
+  deliberately separate: every offset in the adder is asserted somewhere, and
+  a routine inserted into it is a fixup exercise with nothing to do with DOS.
 - The sr2pc scripts this tool descends from
   (`sr2pc/tools/oracle/{sr2emu,check_powertrain_step}.py`) stay untouched in
   sr2pc until M2's deletion criterion; they are the reference for any parity

@@ -9,10 +9,12 @@ every case. Restoring the full image is semantically identical to the old
 scripts' fresh-emulator-per-case, just ~two orders of magnitude cheaper — and
 it correctly reverts anything the swept function scribbled on, DGROUP or not.
 
-Interrupts: there is no INT handling. Functions worth sweeping don't syscall
-mid-call (sr2pc swept nine subsystems without ever needing it). If a target
-does, the hook belongs here — a table of INT -> python handler — and that is
-explicitly post-v1 (docs/roadmap.md).
+Interrupts: off unless the config declares `[interrupts]`, in which case
+`install_interrupts` puts a `UC_HOOK_INTR` in front of every `INT` and hands
+it to an `intr.Machine` (see `docs/interrupts.md`). The hook traps on the
+executed instruction, not on an address, so an `INT` a routine *builds on its
+own stack frame* — Borland's `int86` trampoline, and therefore every C-level
+DOS and BIOS call in a Borland-built target — is trapped like any other.
 """
 
 from __future__ import annotations
@@ -36,11 +38,14 @@ class Unicorn16Backend:
         self.uc.mem_map(0, target.mem_size)
         self.uc.mem_write(0, target.lm)
         self._snapshot: bytes | None = None
+        self.intr = None
 
     # ---- Backend protocol --------------------------------------------------
 
     def snapshot(self) -> None:
         self._snapshot = bytes(self.uc.mem_read(0, self.target.mem_size))
+        if self.intr is not None:
+            self.intr.snapshot()
 
     def reset(self) -> None:
         if self._snapshot is None:
@@ -48,6 +53,11 @@ class Unicorn16Backend:
             self.uc.mem_write(0, self.target.lm)
         else:
             self.uc.mem_write(0, self._snapshot)
+        # The machine's own state is per-case too: an interrupt vector one
+        # case installs must not be visible to the next, or the rows of a
+        # sweep stop being comparable (B2) in a way nothing prints.
+        if self.intr is not None:
+            self.intr.reset()
 
     def mem_read(self, lin: int, n: int) -> bytes:
         return bytes(self.uc.mem_read(lin, n))
@@ -96,6 +106,37 @@ class Unicorn16Backend:
         if getattr(self, "_poke_count", None) is not None:
             self._poke_count[0] = 0
         return self.abi.call(self, fn, args)
+
+    # ---- optional: interrupt services --------------------------------------
+
+    def install_interrupts(self, machine) -> None:
+        """Route every trapped `INT` to `machine.dispatch(intno, cpu)`.
+
+        `UC_HOOK_INTR` fires per interrupt, not per instruction, so unlike the
+        tracing hooks this costs nothing on a routine that issues none. B8's
+        check was still run before it landed: the three golden SR2 sweeps (720
+        cases, none of which issues an interrupt) are byte-identical with the
+        hook installed and without it — see docs/interrupts.md.
+
+        Unicorn hands control to the hook with the `INT` already retired and
+        having pushed nothing, which is what makes a handler's job simply
+        "leave the registers as the service would have". Where the real
+        service leaves the flags on the caller's stack, the machine pushes
+        them explicitly (`intr.LEAVES_FLAGS_PUSHED`).
+
+        An exception raised in here propagates out of `emu_start` — verified,
+        not assumed — so an `Unserviced` interrupt reaches the caller as
+        itself rather than as a fault at a meaningless address.
+        """
+        from unicorn import UC_HOOK_INTR
+
+        self.intr = machine
+        cpu = _Cpu16(self)
+
+        def on_intr(uc, intno, user_data):
+            machine.dispatch(intno, cpu)
+
+        self._intr_hook = self.uc.hook_add(UC_HOOK_INTR, on_intr)
 
     # ---- optional: coverage ------------------------------------------------
 
@@ -248,3 +289,97 @@ class Unicorn16Backend:
 
         self._site_hook = self.uc.hook_add(UC_HOOK_CODE, at_insn)
         self._write_hook = self.uc.hook_add(UC_HOOK_MEM_WRITE, at_write)
+
+
+#: Write mask per register name; anything absent is a 16-bit word.
+_WIDTH = {"al": 0xFF, "ah": 0xFF, "bl": 0xFF, "bh": 0xFF, "cl": 0xFF,
+          "ch": 0xFF, "dl": 0xFF, "dh": 0xFF, "flags": 0xFFFFFFFF}
+
+
+class _Cpu16(object):
+    """The register/memory window an interrupt handler gets (`intr.Cpu`).
+
+    Deliberately the only place in the interrupt path that knows about
+    Unicorn: `intr.py` names registers as strings ("ah", "es") the way a DOS
+    reference does, and this translates. Sub-register reads and writes are
+    done here rather than by masking in each handler, because "AH=0x30" is how
+    every one of those tables is written and a handler that shifted by hand
+    would be a handler with a chance of shifting wrong.
+    """
+
+    def __init__(self, backend: "Unicorn16Backend") -> None:
+        from unicorn.x86_const import (
+            UC_X86_REG_AH, UC_X86_REG_AL, UC_X86_REG_AX, UC_X86_REG_BH,
+            UC_X86_REG_BL, UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_CH,
+            UC_X86_REG_CL, UC_X86_REG_CS, UC_X86_REG_CX, UC_X86_REG_DH,
+            UC_X86_REG_DI, UC_X86_REG_DL, UC_X86_REG_DS, UC_X86_REG_DX,
+            UC_X86_REG_ES, UC_X86_REG_EFLAGS, UC_X86_REG_IP, UC_X86_REG_SI,
+            UC_X86_REG_SP, UC_X86_REG_SS,
+        )
+
+        self._backend = backend
+        self._uc = backend.uc
+        self._reg = {
+            "ax": UC_X86_REG_AX, "bx": UC_X86_REG_BX, "cx": UC_X86_REG_CX,
+            "dx": UC_X86_REG_DX, "al": UC_X86_REG_AL, "ah": UC_X86_REG_AH,
+            "bl": UC_X86_REG_BL, "bh": UC_X86_REG_BH, "cl": UC_X86_REG_CL,
+            "ch": UC_X86_REG_CH, "dl": UC_X86_REG_DL, "dh": UC_X86_REG_DH,
+            "si": UC_X86_REG_SI, "di": UC_X86_REG_DI, "bp": UC_X86_REG_BP,
+            "sp": UC_X86_REG_SP, "ds": UC_X86_REG_DS, "es": UC_X86_REG_ES,
+            "ss": UC_X86_REG_SS, "cs": UC_X86_REG_CS, "ip": UC_X86_REG_IP,
+            "flags": UC_X86_REG_EFLAGS,
+        }
+
+    # ---- intr.Cpu ----------------------------------------------------------
+
+    def get(self, reg: str) -> int:
+        return self._uc.reg_read(self._reg[reg])
+
+    def set(self, reg: str, value: int) -> None:
+        # Masked to the register's own width, not uniformly to 16 bits: FLAGS
+        # is the 32-bit EFLAGS in Unicorn, and truncating it to a word on
+        # every carry-flag update would silently clear the high half.
+        self._uc.reg_write(self._reg[reg], int(value) & _WIDTH.get(reg, 0xFFFF))
+
+    def mem_read(self, lin: int, n: int) -> bytes:
+        return self._backend.mem_read(lin, n)
+
+    def mem_write(self, lin: int, data: bytes) -> None:
+        self._backend.mem_write(lin, data)
+
+    def set_cf(self, value: bool) -> None:
+        self._set_flag(0, value)
+
+    def set_zf(self, value: bool) -> None:
+        self._set_flag(6, value)
+
+    def _set_flag(self, bit: int, value: bool) -> None:
+        flags = self.get("flags")
+        self.set("flags", (flags | (1 << bit)) if value
+                 else (flags & ~(1 << bit)))
+
+    def push(self, word: int) -> None:
+        sp = (self.get("sp") - 2) & 0xFFFF
+        self._backend.mem_write(self.get("ss") * 16 + sp,
+                                (int(word) & 0xFFFF).to_bytes(2, "little"))
+        self.set("sp", sp)
+
+    def where(self) -> str:
+        """`seg:off  (in the image | built at runtime)`, Ghidra spelling.
+
+        The distinction is the whole point of the second half. An `INT`
+        binoracle cannot find in the static image was assembled by the program
+        while it ran — the Borland trampoline — and a reader who greps the
+        listing for that address and finds nothing has learned the wrong
+        thing about their target. Classified by looking for `CD <n>` at the
+        site, the same static-image assumption `cov` and `trace_calls` make.
+        """
+        cs, ip = self.get("cs"), self.get("ip")
+        site = (ip - 2) & 0xFFFF        # IP is past the retired `CD nn`
+        lin = cs * 16 + site
+        image = self._backend.target.lm
+        built = not (lin + 1 < len(image) and image[lin] == 0xCD)
+        base = self._backend.target.layout.ghidra_base
+        return (f"{cs + base:04x}:{site:04x}"
+                + (" (built at runtime, not in the image)" if built
+                   else " (in the image)"))

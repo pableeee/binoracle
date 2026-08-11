@@ -360,6 +360,202 @@ def cases(rng, n):
 '''
 
 
+# ---------------------------------------------------------------------------
+# The interrupt-services image. Separate from ADDER on purpose: every offset
+# and every `jl` displacement in that one is asserted by other tests, and a
+# function inserted into it is a fixup exercise with nothing to do with DOS.
+#
+# Data lives at DGROUP (linear 0x1000); code at linear 0x10.. — same layout
+# convention as ADDER, so `ds:0x…` means what it means everywhere else.
+#
+#   0x10 getver    AH=0x30, int 21h            -> ds:0x0 = AX (AL major, AH minor)
+#   0x20 vectors   set vector 0x1c to DS:0x1234, read it back
+#                                              -> ds:0x2 = BX, ds:0x4 = ES
+#   0x40 trampoline  Borland's int86, in miniature: assembles `INT n; RETF`
+#                    on its own stack frame and far-calls it. `n` is a call
+#                    ARGUMENT, so no `CD` byte for it exists in the image.
+#                                              -> ds:0x6 = AX
+#   0x80 alloc     AH=0x48, BX=0x10 paragraphs -> ds:0x8 = AX (segment)
+#   0x90 openfile  AH=0x3d — nothing services it; the sweep must refuse
+#   0xa0 absdisk   int 25h, then `inc sp; inc sp` — the flags-still-pushed
+#                  convention. Balanced only if the machine pushed them; if it
+#                  did not, `ret` pops the wrong word and never reaches the
+#                  sentinel, which is exactly how the real trampoline fails.
+#   0xb0 quit      AH=0x4c — the routine ends the process instead of returning
+#   0xb8 printch   AH=0x06, DL='A' — console output, the one service with a
+#                  side effect no `out` column can name
+
+def _image_dos() -> bytes:
+    getver = bytes.fromhex(
+        "B430"          # mov ah,0x30
+        "CD21"          # int 0x21
+        "A30000"        # mov [0x0000], ax
+        "C3"            # ret
+    )
+    vectors = bytes.fromhex(
+        "B81C25"        # mov ax,0x251c        ; AH=25 set vector, AL=1c
+        "BA3412"        # mov dx,0x1234
+        "CD21"          # int 0x21
+        "B81C35"        # mov ax,0x351c        ; AH=35 get vector, AL=1c
+        "CD21"          # int 0x21
+        "891E0200"      # mov [0x0002], bx
+        "8CC0"          # mov ax, es
+        "A30400"        # mov [0x0004], ax
+        "C3"            # ret
+    )
+    trampoline = bytes.fromhex(
+        "55"            # push bp
+        "8BEC"          # mov bp,sp
+        "83EC10"        # sub sp,0x10
+        "C646F6CD"      # mov byte [bp-0x0a], 0xCD     ; opcode INT
+        "8B4604"        # mov ax,[bp+4]                ; <- the interrupt number
+        "8846F7"        # mov byte [bp-0x09], al
+        "C646F8CB"      # mov byte [bp-0x08], 0xCB     ; RETF
+        "8D46F6"        # lea ax,[bp-0x0a]
+        "8946F2"        # mov [bp-0x0e], ax            ; far pointer: offset
+        "8C56F4"        # mov [bp-0x0c], ss            ;              segment
+        "B80030"        # mov ax,0x3000                ; AH=0x30 get version
+        "FF5EF2"        # lcall far [bp-0x0e]
+        "A30600"        # mov [0x0006], ax
+        "8BE5"          # mov sp,bp
+        "5D"            # pop bp
+        "C3"            # ret
+    )
+    alloc = bytes.fromhex(
+        "B448"          # mov ah,0x48
+        "BB1000"        # mov bx,0x10
+        "CD21"          # int 0x21
+        "A30800"        # mov [0x0008], ax
+        "C3"            # ret
+    )
+    openfile = bytes.fromhex("B43D" "CD21" "C3")
+    absdisk = bytes.fromhex(
+        "CD25"          # int 0x25
+        "44"            # inc sp
+        "44"            # inc sp
+        "C3"            # ret
+    )
+    quit_ = bytes.fromhex("B44C" "B000" "CD21" "C3")
+    printch = bytes.fromhex("B406" "B241" "CD21" "C3")
+    img = bytearray(0xC0)
+    for off, code in ((0x10, getver), (0x20, vectors), (0x40, trampoline),
+                      (0x80, alloc), (0x90, openfile), (0xA0, absdisk),
+                      (0xB0, quit_), (0xB8, printch)):
+        img[off:off + len(code)] = code
+    return bytes(img)
+
+
+DOSIMG = _image_dos()
+
+DOS_TOML = """
+[target]
+image = "dos.bin"
+loader = "flat"
+arch = "x86-16"
+
+[target.layout]
+ghidra_base = 0x1000
+dgroup = 0x100
+
+[interrupts]
+services = ["constants", "vectors", "memory"]
+version = "6.22"
+drive = "C"
+ignore = ["0x25"]
+
+[interrupts.heap]
+seg = 0x4000
+paras = 0x100
+
+[words]
+ver = "ds:0x0:u16"
+vec_off = "ds:0x2:u16"
+vec_seg = "ds:0x4:u16"
+built = "ds:0x6:u16"
+block = "ds:0x8:u16"
+
+[fn.getver]
+addr = "1000:0010"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["ver"]
+
+[fn.vectors]
+addr = "1000:0020"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["vec_off", "vec_seg"]
+
+[fn.trampoline]
+addr = "1000:0040"
+call = "near-cdecl"
+generator = "gen_intno.py"
+args = ["intno"]
+in = ["intno"]
+out = ["built"]
+
+[fn.alloc]
+addr = "1000:0080"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["block"]
+
+[fn.openfile]
+addr = "1000:0090"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["ax"]
+
+[fn.absdisk]
+addr = "1000:00a0"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["ax"]
+# Four instructions when the stack balances. The tight budget is what makes
+# the negative control sharp: a `ret` that popped the wrong word wanders off
+# into unmapped nonsense, and with 2,000,000 instructions to play with it can
+# wander all the way to the sentinel address by accident.
+max_insns = 64
+
+[fn.quit]
+addr = "1000:00b0"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["ax"]
+
+[fn.printch]
+addr = "1000:00b8"
+call = "near-cdecl"
+generator = "gen_empty.py"
+out = ["ax"]
+"""
+
+GEN_EMPTY = '''
+def cases(rng, n):
+    for _ in range(n):
+        yield {}
+'''
+
+GEN_INTNO = '''
+"""The interrupt number as a call argument — the shape that makes the built
+stub's `INT n` invisible to any scan of the image."""
+
+def cases(rng, n):
+    for _ in range(n):
+        yield {"intno": 0x21}
+'''
+
+
+@pytest.fixture
+def dos_project(tmp_path: Path) -> Path:
+    """A project whose functions ask the machine for things; oracle.toml path."""
+    (tmp_path / "dos.bin").write_bytes(DOSIMG)
+    (tmp_path / "oracle.toml").write_text(DOS_TOML)
+    (tmp_path / "gen_empty.py").write_text(GEN_EMPTY)
+    (tmp_path / "gen_intno.py").write_text(GEN_INTNO)
+    return tmp_path / "oracle.toml"
+
+
 @pytest.fixture
 def synthetic32_project(tmp_path: Path) -> Path:
     """A ready-to-run x86-32 flat project; returns the path to oracle.toml."""

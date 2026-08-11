@@ -584,15 +584,30 @@ another function" test must survive non-contiguous spans. Both are real
 changes to what the atlas thinks a function is, and neither should be made
 while a progress figure is being read off the result.
 
-### G6 — No interrupt or syscall handling
+### G6 — No interrupt or syscall handling — 🟡 partly closed (2026-08-10)
 
-Documented at `backends/unicorn16.py`. A swept function that issues `INT 21h`
-mid-call will fault. sr2pc swept nine subsystems without ever needing one,
-which is evidence that it's rare in the functions worth sweeping, not
-evidence that it can't happen.
+Was: a swept function that issues `INT 21h` mid-call faults, at a constant
+address that says nothing about which call got there.
 
-**Closed when:** a backend hook table maps interrupt → Python handler, driven
-by a target that actually needs it.
+Now: `[interrupts]` in oracle.toml installs an `intr.Machine` behind a
+`UC_HOOK_INTR`, and the trap is per *executed instruction* — so an `INT` a
+routine assembles on its own stack frame (Borland's `int86` trampoline, which
+is how every C-level DOS **and BIOS** call in such a target is issued) is
+serviced like one in the image. Three `int 0x21` families are implemented:
+constants, vectors, and a memory arena — measured as 25 of the 64 direct
+sites in SR2's load module. Everything else raises, naming the service, the
+site, and whether the instruction was in the image or built at runtime.
+See `docs/interrupts.md`.
+
+**Still open:** DOS file I/O (the other 35 sites) and every BIOS interrupt.
+Both are deliberate. The scope document's own conclusion is that the next
+step is a *measurement* — mapping those sites to owning functions, to learn
+how many are reachable from the functions anyone wants to sweep, and whether
+a read-only virtual filesystem would cover them — not an implementation.
+
+**Closed when:** that measurement exists and the services it justifies are
+implemented, or the remaining families are shown to be unreachable from any
+sweepable function.
 
 ### G7 — Nothing counts how much of the binary is actually verified — ✅ closed
 
