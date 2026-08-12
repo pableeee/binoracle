@@ -122,7 +122,7 @@ class ProbeReport:
         extra = len(a.sites) - limit
         return shown + (f" +{extra}" if extra > 0 else "")
 
-    def report(self, limit: int = 60) -> str:
+    def report(self, limit: int = 60, sites: bool = False) -> str:
         ran = f"{self.cases} case(s)"
         if self.faults:
             ran += f" completed, {len(self.faults)} faulted"
@@ -203,6 +203,20 @@ class ProbeReport:
             lines.append("  " + ", ".join(unused[:24]))
             if len(unused) > 24:
                 lines.append(f"  … and {len(unused) - 24} more")
+
+        if sites and (self.accesses or self.outside):
+            # The table above truncates each site list at 3 with a `+N`,
+            # which downstream turned into a grep-the-disassembly exercise
+            # (eight sites recovered by hand). This is the same data with
+            # the truncation off — every touching instruction, one address
+            # per line, grep-shaped.
+            lines.append("\nsites, untruncated:")
+            for off, a in sorted(self.accesses.items()):
+                lines.append(f"  ds:{off:04x}  {a.kind}  " + ", ".join(
+                    f"{self.code_seg:04x}:{s:04x}" for s in sorted(a.sites)))
+            for lin, a in sorted(self.outside.items()):
+                lines.append(f"  {lin:#08x}  {a.kind}  " + ", ".join(
+                    f"{self.code_seg:04x}:{s:04x}" for s in sorted(a.sites)))
 
         return "\n".join(lines)
 

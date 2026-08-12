@@ -114,6 +114,22 @@ def test_cli_probe(synthetic_project, capsys):
     assert "ds:0010" in out and "ds:0014" in out
 
 
+def test_sites_flag_dumps_every_site_untruncated(cfg, synthetic_project,
+                                                 capsys):
+    """The table truncates each site list at 3 with a `+N`, which downstream
+    turned into a grep-the-disassembly exercise. `--sites` is the same data
+    with the truncation off."""
+    r = probe.measure(cfg, "add", n=5, seed=1)
+    assert "sites, untruncated:" not in r.report()          # opt-in only
+    detail = r.report(sites=True)
+    assert "sites, untruncated:" in detail
+    assert "ds:0014  -w  1000:0017" in detail               # mov [0x14], ax
+
+    assert main(["probe", "add", "-c", str(synthetic_project),
+                 "-n", "5", "--seed", "1", "--sites"]) == 0
+    assert "sites, untruncated:" in capsys.readouterr().out
+
+
 def test_declared_args_with_no_generator_says_so(synthetic_project):
     """`abi` and `probe` run a single empty case, which cannot satisfy a
     declared `args`. That has to read as a config problem, not a crash."""
