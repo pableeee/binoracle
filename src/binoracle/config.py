@@ -390,6 +390,14 @@ def _resolve(root: Path, p: str) -> Path:
     return expanded if expanded.is_absolute() else root / expanded
 
 
+#: The complete [fn.*] vocabulary. Anything else in a fn table is an error at
+#: load time (see the check in `load` for why silence is the worse option).
+_FN_KEYS = {"addr", "call", "generator", "in", "args", "ret", "argtypes",
+            "out", "max_insns", "emit", "poke", "no_port_state"}
+_EMIT_KEYS = {"rust_const", "rust_elem", "rust_vis", "rust_scalar_out",
+              "banner"}
+
+
 def load(path: str | Path) -> Config:
     path = Path(path)
     root = path.parent.resolve()
@@ -440,8 +448,28 @@ def load(path: str | Path) -> Config:
 
     fns: dict[str, FnCfg] = {}
     for name, f_ in doc.get("fn", {}).items():
+        # Unrecognised keys are refused, not skipped. A skipped key has two
+        # live failure modes, both silent: a typo (`no_port_stat`) that reads
+        # as configured while configuring nothing, and a [words] declaration
+        # placed below a [fn.*] header — TOML files it under that function,
+        # where it resolves to nothing and surfaces one invocation later as
+        # `undeclared variable`, three layers from the cause.
+        unknown = set(f_) - _FN_KEYS
+        if unknown:
+            raise ValueError(
+                f"[fn.{name}] unknown key(s): {', '.join(sorted(unknown))}. "
+                f"If these are word declarations, they landed here because "
+                f"they sit below the [fn.{name}] header — move them under "
+                f"[words].")
         gseg, off = _parse_addr(f_["addr"], flat=flat)
         emit = f_.get("emit", {})
+        bad_emit = set(emit) - _EMIT_KEYS
+        if bad_emit:
+            raise ValueError(
+                f"[fn.{name}.emit] unknown key(s): "
+                f"{', '.join(sorted(bad_emit))}; expected one of "
+                f"{', '.join(sorted(_EMIT_KEYS))}. A misspelled `rust_const` "
+                f"silently stops promising the fixture it names.")
         # `out = ["ax:i16"]` -> column "ax", read as i16. Only `ax` takes a
         # type here; every other output is a declared variable that carries
         # its own.

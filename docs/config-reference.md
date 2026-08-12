@@ -219,6 +219,11 @@ Naming convention is yours; sr2pc names words by their DGROUP offset (so
 they cross-reference `docs/sr2-symbols.md`) and gives friendly names only
 where the port has one.
 
+A declaration only counts inside the `[words]` table's span, which TOML ends
+at the next `[...]` header. One placed below a `[fn.*]` header lands in that
+function's table and is refused at load (see `[fn.<name>]` below) rather than
+silently resolving to nothing.
+
 ## `[fn.<name>]` — one function under test
 
 | Key | Required | Default | Meaning |
@@ -228,10 +233,20 @@ where the port has one.
 | `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
 | `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
 | `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the return value, and takes a view: `"ax:i16"` reads the accumulator signed, `"ax"` alone leaves it as the raw unsigned register. Only `ax` takes a type here — every other output is a declared variable and carries its own, and a second spelling could disagree with it. |
+| `args` | no | none | Call-argument names, in argument order; each call takes their values from the case by name. |
 | `ret` | no | `"int"` | How to decode the return value: `"int"` (the accumulator) or `"f32"`/`"f64"` (the x87 stack). |
 | `argtypes` | no | all `"int"` | Parallel to `args`. `"f32"`/`"f64"` entries are passed on the x87 stack, where Watcom puts floats and where a float-taking routine looks. Declared, never inferred from the value. |
 | `max_insns` | no | `2000000` | Instruction budget per call. Exhausting it raises (never silent garbage). |
 | `poke` | no | none | Scheduled mid-call writes — see below. An array of tables `{ after, var, value }`. |
+
+The table above (plus `no_port_state` and the `emit` sub-table) is the
+**complete** `[fn.*]` vocabulary, and anything else is refused at load time —
+as is any unknown key inside `[fn.<name>.emit]`. A skipped key has two silent
+failure modes: a typo (`no_port_stat`) that reads as configured while
+configuring nothing, and a `[words]` declaration placed below a `[fn.*]`
+header — TOML files it under that function, where it used to resolve to
+nothing and surface one invocation later as `KeyError: undeclared variable`,
+three layers from the cause.
 
 > **`call` is a claim about the binary, and a wrong one does not announce
 > itself.** Arguments placed where the callee does not look mean it reads

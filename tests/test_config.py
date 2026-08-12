@@ -151,6 +151,49 @@ no_port_state = ["sumn"]
         config.load(toml)
 
 
+def test_a_word_declared_below_a_fn_header_is_refused_at_load(tmp_path):
+    """TOML files a `[words]`-style line placed below a [fn.*] header under
+    that function, where it used to parse silently, resolve to nothing, and
+    surface one invocation later as `undeclared variable` — three layers from
+    the cause. Refused at load, with the fix in the message."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[fn.f]
+addr = "1001:0010"
+ad34 = "ds:0xad34:i16"
+''')
+    with pytest.raises(ValueError, match=r"unknown key.*ad34.*\[words\]"):
+        config.load(toml)
+
+
+def test_a_misspelled_fn_key_is_refused_at_load(tmp_path):
+    """A typo'd key used to read as configured while configuring nothing."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[fn.f]
+addr = "1001:0010"
+out = ["sum", "ax"]
+no_port_stat = ["sum"]
+''')
+    with pytest.raises(ValueError, match="unknown key.*no_port_stat"):
+        config.load(toml)
+
+
+def test_a_misspelled_emit_key_is_refused_at_load(tmp_path):
+    """`rust_const_explicit` keys off the literal key name, so a misspelled
+    `rust_const` silently stops promising the fixture it names."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[fn.f]
+addr = "1001:0010"
+
+[fn.f.emit]
+rust_conts = "F_VECTORS"
+''')
+    with pytest.raises(ValueError, match="emit.*unknown key.*rust_conts"):
+        config.load(toml)
+
+
 def test_no_port_state_may_not_name_every_out_column(tmp_path):
     """Excusing every column leaves a diff that compares nothing and passes."""
     toml = tmp_path / "oracle.toml"
