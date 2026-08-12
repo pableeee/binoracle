@@ -246,7 +246,10 @@ failure modes: a typo (`no_port_stat`) that reads as configured while
 configuring nothing, and a `[words]` declaration placed below a `[fn.*]`
 header — TOML files it under that function, where it used to resolve to
 nothing and surface one invocation later as `KeyError: undeclared variable`,
-three layers from the cause.
+three layers from the cause. The refusal names each stray key's own line
+(the containing header can sit far above it) and, when the stray is a
+byte-identical duplicate of a live `[words]` declaration, says to delete it
+rather than move it.
 
 > **`call` is a claim about the binary, and a wrong one does not announce
 > itself.** Arguments placed where the callee does not look mean it reads

@@ -155,14 +155,55 @@ def test_a_word_declared_below_a_fn_header_is_refused_at_load(tmp_path):
     """TOML files a `[words]`-style line placed below a [fn.*] header under
     that function, where it used to parse silently, resolve to nothing, and
     surface one invocation later as `undeclared variable` — three layers from
-    the cause. Refused at load, with the fix in the message."""
+    the cause. Refused at load, with the stray's own line number in the
+    message: the header can sit far above the stray with another function's
+    prose in between, and naming the section alone sent a reader to the
+    wrong block."""
+    toml = tmp_path / "oracle.toml"
+    body = _BASE + '''
+[fn.f]
+addr = "1001:0010"
+ad34 = "ds:0xad34:i16"
+'''
+    toml.write_text(body)
+    stray_line = body.splitlines().index('ad34 = "ds:0xad34:i16"') + 1
+    with pytest.raises(ValueError,
+                       match=rf"(?s)unknown key.*ad34.*line {stray_line}"
+                             rf".*\[words\]"):
+        config.load(toml)
+
+
+def test_an_inert_duplicate_of_a_words_declaration_says_delete(tmp_path):
+    """A stray that byte-identically duplicates a live [words] declaration is
+    inert; telling its author to *move* it would collide with the original.
+    The eight found in the wild were exactly this shape."""
     toml = tmp_path / "oracle.toml"
     toml.write_text(_BASE + '''
+[words]
+ad34 = "ds:0xad34:i16"
+
 [fn.f]
 addr = "1001:0010"
 ad34 = "ds:0xad34:i16"
 ''')
-    with pytest.raises(ValueError, match=r"unknown key.*ad34.*\[words\]"):
+    with pytest.raises(ValueError,
+                       match="(?s)inert byte-identical duplicate.*delete"):
+        config.load(toml)
+
+
+def test_a_stray_that_contradicts_words_says_resolve(tmp_path):
+    """Same key, different value: neither move nor delete is safe to
+    prescribe — one of the two declarations is wrong."""
+    toml = tmp_path / "oracle.toml"
+    toml.write_text(_BASE + '''
+[words]
+ad34 = "ds:0xad34:i16"
+
+[fn.f]
+addr = "1001:0010"
+ad34 = "ds:0xad34:u16"
+''')
+    with pytest.raises(ValueError, match="(?s)DIFFERENT value.*resolve"):
         config.load(toml)
 
 
@@ -175,7 +216,8 @@ addr = "1001:0010"
 out = ["sum", "ax"]
 no_port_stat = ["sum"]
 ''')
-    with pytest.raises(ValueError, match="unknown key.*no_port_stat"):
+    with pytest.raises(ValueError,
+                       match="(?s)unknown key.*no_port_stat.*spelling"):
         config.load(toml)
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -398,6 +399,48 @@ _EMIT_KEYS = {"rust_const", "rust_elem", "rust_vis", "rust_scalar_out",
               "banner"}
 
 
+def _stray_fn_keys_msg(fn: str, strays: list[str], table: dict,
+                       words: dict, path: Path) -> str:
+    """One diagnosis per stray key, each with the line it sits on.
+
+    tomllib reports no positions, and "somewhere under [fn.X]" once sent a
+    reader to the wrong block entirely: the header can sit sixty lines above
+    the stray, with another function's comment prose in between, so the named
+    section reads as the culprit while the real author is below. Grepping the
+    source for the key's line is not parsing TOML by regex (B10's trap) — the
+    parse already happened; this only locates text the parse proved exists.
+
+    A stray that byte-identically duplicates a live `[words]` declaration is
+    inert, and the right fix is deletion, not a move that would collide.
+    """
+    try:
+        text = path.read_text()
+    except OSError:
+        text = ""
+    parts = []
+    for key in strays:
+        pat = re.compile(rf'^\s*"?{re.escape(key)}"?\s*=', re.M)
+        lines = [text.count("\n", 0, m.start()) + 1
+                 for m in pat.finditer(text)]
+        at = f" (line {lines[-1]})" if lines else ""
+        if key in words and words[key] == table[key]:
+            twin = f" at line {lines[0]}" if len(lines) > 1 else ""
+            fix = (f"an inert byte-identical duplicate of the [words] "
+                   f"declaration{twin} — delete it")
+        elif key in words:
+            fix = (f"[words] already declares {key!r} with a DIFFERENT "
+                   f"value ({words[key]!r} vs {table[key]!r}) — resolve "
+                   f"which one is right, then delete the stray")
+        else:
+            fix = ("if this is a word declaration it landed here because "
+                   f"it sits below the [fn.{fn}] header — move it under "
+                   "[words]; if it is a misspelled fn key, fix the spelling")
+        parts.append(f"  {key!r}{at}: {fix}")
+    return (f"[fn.{fn}] unknown key(s):\n" + "\n".join(parts) +
+            f"\n(the complete [fn.*] vocabulary: "
+            f"{', '.join(sorted(_FN_KEYS))})")
+
+
 def load(path: str | Path) -> Config:
     path = Path(path)
     root = path.parent.resolve()
@@ -453,14 +496,15 @@ def load(path: str | Path) -> Config:
         # as configured while configuring nothing, and a [words] declaration
         # placed below a [fn.*] header — TOML files it under that function,
         # where it resolves to nothing and surfaces one invocation later as
-        # `undeclared variable`, three layers from the cause.
-        unknown = set(f_) - _FN_KEYS
+        # `undeclared variable`, three layers from the cause. Refused hard
+        # even when the stray is provably inert: this error is read inside
+        # hundred-line sweep logs, where a warning is the silent failure with
+        # extra steps — it scrolls past exactly the way the KeyError's cause
+        # did.
+        unknown = sorted(set(f_) - _FN_KEYS)
         if unknown:
-            raise ValueError(
-                f"[fn.{name}] unknown key(s): {', '.join(sorted(unknown))}. "
-                f"If these are word declarations, they landed here because "
-                f"they sit below the [fn.{name}] header — move them under "
-                f"[words].")
+            raise ValueError(_stray_fn_keys_msg(name, unknown, f_, words,
+                                                path))
         gseg, off = _parse_addr(f_["addr"], flat=flat)
         emit = f_.get("emit", {})
         bad_emit = set(emit) - _EMIT_KEYS
