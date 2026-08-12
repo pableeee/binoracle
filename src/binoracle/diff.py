@@ -58,8 +58,12 @@ class Divergence:
     def describe(self, indent: str = "  ") -> str:
         lines = [f"case #{self.index}:"]
         for name in self.fields:
+            # A column the shim omitted is itself the divergence (silence is
+            # not agreement — compare()); render it as absent. Indexing here
+            # used to KeyError on exactly the report meant to explain it,
+            # which read as a broken fixture rather than a missing column.
             lines.append(f"{indent}{name}: oracle={self.oracle[name]} "
-                         f"port={self.port[name]}")
+                         f"port={self.port.get(name, '<absent>')}")
         lines.append(f"{indent}in: {self.case}")
         return "\n".join(lines)
 

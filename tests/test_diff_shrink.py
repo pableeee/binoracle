@@ -74,6 +74,19 @@ def test_skipped_cases_are_not_divergences(synthetic_project, shim_cmd):
     assert "skipped" in report.summary()
 
 
+def test_describe_renders_an_omitted_column_instead_of_crashing():
+    """A shim that answers a narrower column set than `compared_out` is a
+    divergence compare() already reports — but describe() used to KeyError
+    on the missing name, and the traceback read as a broken fixture rather
+    than a count mismatch. The report must name the absent column itself."""
+    d = diff.Divergence(index=3, case={"a": 1, "b": 2},
+                        oracle={"sum": 3, "carry": 0},
+                        port={"sum": 3}, fields=["carry"])
+    text = d.describe()
+    assert "carry" in text
+    assert "<absent>" in text
+
+
 def test_omitted_output_variable_counts_as_divergent(synthetic_project, shim_cmd):
     """Silence is not agreement — a shim that answers `{}` must not pass."""
     run = make(synthetic_project)
