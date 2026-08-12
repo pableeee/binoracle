@@ -84,6 +84,42 @@ class DiffReport:
     def ok(self) -> bool:
         return not self.divergences
 
+    def by_column(self) -> list[tuple[str, int, float | None]]:
+        """Per-column tally of the divergences: (name, count, max_ulps),
+        widest column first.
+
+        Written because three separate agents hand-rolled exactly this
+        histogram from the per-case output in one run. max_ulps is the widest
+        disagreement seen where both sides were floats — the number a
+        `[tolerance]` decision needs — and None where the disagreement is not
+        a float pair (including a column the shim omitted).
+        """
+        counts: dict[str, int] = {}
+        worst: dict[str, float | None] = {}
+        for d in self.divergences:
+            for name in d.fields:
+                counts[name] = counts.get(name, 0) + 1
+                a, b = d.oracle[name], d.port.get(name)
+                if isinstance(a, float) and isinstance(b, float):
+                    u = ulps_apart(a, b)
+                    if worst.get(name) is None or u > worst[name]:
+                        worst[name] = u
+                else:
+                    worst.setdefault(name, None)
+        return [(name, count, worst[name])
+                for name, count in sorted(counts.items(),
+                                          key=lambda kv: (-kv[1], kv[0]))]
+
+    def by_column_report(self) -> str:
+        lines = ["divergences by column:"]
+        for name, count, ulps in self.by_column():
+            tail = ""
+            if ulps is not None:
+                tail = (f"  (max {ulps:.0f} ulps apart)" if ulps != math.inf
+                        else "  (nan/inf mismatch)")
+            lines.append(f"  {name}: {count}/{self.checked}{tail}")
+        return "\n".join(lines)
+
     def summary(self) -> str:
         n = self.checked
         bad = len(self.divergences)

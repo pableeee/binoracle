@@ -194,6 +194,34 @@ def test_cli_diff_exit_codes(synthetic_project, shim_cmd, capsys):
     assert "divergent" in capsys.readouterr().out
 
 
+def test_by_column_tallies_and_ranks_the_divergent_columns():
+    """Three agents hand-rolled this histogram in one run; now it's data on
+    the report. Widest column first, max ulps where both sides are floats,
+    None where the disagreement isn't a float pair."""
+    report = diff.DiffReport(checked=10)
+    report.divergences = [
+        diff.Divergence(0, {}, {"x": 1.0, "y": 2}, {"x": 1.0000000000000002,
+                                                    "y": 3}, ["x", "y"]),
+        diff.Divergence(1, {}, {"x": 1.0, "y": 2}, {"x": 1.0000000000000004,
+                                                    "y": 2}, ["x"]),
+    ]
+    assert report.by_column() == [("x", 2, 2.0), ("y", 1, None)]
+    text = report.by_column_report()
+    assert "x: 2/10  (max 2 ulps apart)" in text
+    assert "y: 1/10" in text
+
+
+def test_cli_diff_prints_the_by_column_histogram(synthetic_project, shim_cmd,
+                                                 capsys):
+    """Unconditional on divergence, not behind a flag — a flag only helps
+    the reader who already knows it exists."""
+    assert main(["diff", "add", "-c", str(synthetic_project), "-n", "60",
+                 "--seed", "1", "--shim", f"{shim_cmd} --bug-above 100"]) == 1
+    out = capsys.readouterr().out
+    assert "divergences by column:" in out
+    assert "sum:" in out
+
+
 def test_cli_diff_with_shrink(synthetic_project, shim_cmd, capsys):
     code = main(["diff", "add", "-c", str(synthetic_project), "-n", "200",
                  "--seed", "1", "--shim", f"{shim_cmd} --bug-above 100",

@@ -44,6 +44,11 @@ def _diff(cfg, args) -> int:
             if hidden > 0:
                 print(f"... and {hidden} more (raise --max-report to see them)")
             print(report.summary())
+            # Unconditional when anything diverged, not a flag: three agents
+            # hand-rolled this histogram from the per-case output in one run,
+            # and a flag only helps the reader who already knows it exists.
+            if report.divergences:
+                print(report.by_column_report())
 
             if args.shrink and report.divergences:
                 from . import shrink as shrink_mod
@@ -270,6 +275,10 @@ def _main(argv: list[str] | None = None) -> int:
                          default=probe_defaults.DEFAULT_STACK_WINDOW,
                          help="bytes below the initial SP treated as stack "
                               "(default 0x1000)")
+    p_probe.add_argument("--sites", action="store_true",
+                         help="append every touching instruction per address "
+                              "(the table truncates each site list at 3 "
+                              "with a +N)")
 
     args = ap.parse_args(argv)
 
@@ -317,7 +326,7 @@ def _main(argv: list[str] | None = None) -> int:
         except RuntimeError as e:
             print(f"{e}", file=sys.stderr)
             return 2
-        print(report.report())
+        print(report.report(sites=args.sites))
         return 0
 
     if args.cmd == "disas":

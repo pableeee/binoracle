@@ -210,6 +210,8 @@ case #1:
   sum: oracle=199 port=200
   in: {'a': 195, 'b': 4}
 1/2 cases match — 1 divergent
+divergences by column:
+  sum: 1/2
 
 shrinking the first divergence...
 minimized in 2 round(s), 19 evaluations:
@@ -220,7 +222,9 @@ minimized in 2 round(s), 19 evaluations:
 The random 2-field state that failed becomes the boundary case that explains
 why. On a real function with 26 correlated fields, that difference is the
 whole debugging session. `diff` exits non-zero on divergence, so it also
-works as a CI gate.
+works as a CI gate. The by-column histogram prints whenever anything
+diverged (widest column first, with the max ulps distance where both sides
+are floats — the number a `[tolerance]` decision needs).
 
 ## Is your sweep actually exhaustive?
 
@@ -276,6 +280,10 @@ project that owns this binary, yet the function reads them on every call.
 It needs no generator and no `[fn.…]` entry at all — `binoracle probe
 1001:c6f6` runs the routine on the image's own state, so an unidentified
 routine can be placed in a subsystem in seconds.
+
+The `site(s)` column truncates at 3 with a `+N`; `--sites` appends the same
+data untruncated — every touching instruction, one address per line — so
+recovering the full list is a flag, not a grep through the disassembly.
 
 One caveat, and the report states it rather than leaving you to notice: a
 routine that takes **arguments** called without any reads whatever the stack
