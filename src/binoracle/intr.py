@@ -303,6 +303,23 @@ def _resize(m: "Machine", cpu: Cpu) -> None:
         cpu.set("bx", avail)
 
 
+# int 0x33 — mouse driver
+#
+# Only AH=0x00, and only the honest answer: **no driver installed**. A DOS box
+# with no mouse driver loaded is a real machine, and reporting one is not a
+# fiction the way inventing a cursor position would be. AX=0 is the documented
+# "not installed" reply and BX is left alone, because a driver that is not
+# there reports no button count either.
+#
+# Why not `ignore = [0x33]`: measured on sr2pc's `garage_screen_entry`, 2026-08-12.
+# Ignoring the call clears the Unserviced error and then hangs the routine in a
+# runaway loop, because the caller reads AX for a presence flag and gets
+# whatever happened to be in the register. Ignoring makes the machine
+# incoherent; answering "no mouse" makes it a machine that existed.
+def _mouse_reset(m: "Machine", cpu: Cpu) -> None:
+    cpu.set("ax", 0)
+
+
 #: `AH -> (family, handler, name)` for int 0x21. The families are the ones
 #: `[interrupts] services` names; an AH in no family is unimplemented and says
 #: so by name when it is reached.
@@ -327,7 +344,16 @@ DOS: dict[int, tuple[str, Handler, str]] = {
 #: The family names `[interrupts] services` accepts, derived from the table
 #: above rather than repeated: a hand-maintained second list is a list that
 #: eventually disagrees, and the config validates against this one.
-SERVICES = tuple(dict.fromkeys(family for family, _fn, _name in DOS.values()))
+#: `(int, AH) -> (family, handler, name)` for everything that is not int 0x21.
+#: Kept separate because `DOS` is indexed by AH alone and widening it would make
+#: every lookup carry an interrupt number it does not need.
+OTHER: dict[tuple[int, int], tuple[str, Handler, str]] = {
+    (0x33, 0x00): ("mouse", _mouse_reset, "mouse reset (reports not installed)"),
+}
+
+SERVICES = tuple(dict.fromkeys(
+    [family for family, _fn, _name in DOS.values()]
+    + [family for family, _fn, _name in OTHER.values()]))
 
 #: Named only so an unserviced call can say what it *is* before saying it is
 #: not implemented. Nothing dispatches on this table — knowing that `AH=0x3d`
@@ -370,6 +396,9 @@ class Machine:
         for ah, (family, fn, name) in DOS.items():
             if family in cfg.services:
                 self.handlers[(0x21, ah)] = (fn, name)
+        for key, (family, fn, name) in OTHER.items():
+            if family in cfg.services:
+                self.handlers[key] = (fn, name)
         self.ignore = set(cfg.ignore)
         self.serviced: Counter[str] = Counter()
         self.ignored: Counter[str] = Counter()
