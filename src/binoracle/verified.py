@@ -147,13 +147,33 @@ class Report:
                              f"({f.blocks_total - f.blocks_reached} block(s))")
 
         if self.promises:
-            lines.append(
-                f"\n{len(self.promises)} function(s) name a fixture the port "
-                f"does not define — the config promises it, nobody emitted it, "
-                f"so the port asserts nothing against these:")
-            for name, const in sorted(self.promises):
-                lines.append(f"  {name}: `{const}` is not defined under "
-                             f"[map].ported")
+            # An unkept promise is one fact; whether anything checks the
+            # function is another. Conflating them once reported 16 functions
+            # that diffed clean live as "nothing checking them", burying the
+            # 12 that really had nothing. The promise is still broken either
+            # way — a live diff is this run's evidence, not the port's — so
+            # neither list is silenced, they are just not the same list.
+            tier_of = {f.name: f.tier for f in self.fns}
+            live = sorted(p for p in self.promises
+                          if tier_of.get(p[0]) == "diffed")
+            unchecked = sorted(p for p in self.promises
+                               if tier_of.get(p[0]) != "diffed")
+            if unchecked:
+                lines.append(
+                    f"\n{len(unchecked)} function(s) name a fixture the port "
+                    f"does not define — the config promises it, nobody "
+                    f"emitted it, so the port asserts nothing against these:")
+                for name, const in unchecked:
+                    lines.append(f"  {name}: `{const}` is not defined under "
+                                 f"[map].ported")
+            if live:
+                lines.append(
+                    f"\n{len(live)} function(s) diffed clean live but still "
+                    f"name a fixture the port does not define — checked by "
+                    f"this run's shim, asserted by nothing the port commits:")
+                for name, const in live:
+                    lines.append(f"  {name}: `{const}` is not defined under "
+                                 f"[map].ported")
 
         caveats = ["the image denominator includes data, which cannot be "
                    "verified — it is a floor, not a target"]

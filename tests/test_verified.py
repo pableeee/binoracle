@@ -204,6 +204,26 @@ def test_a_mention_is_not_a_definition(synthetic_project):
     assert ("add", "ADD_VECTORS") in report.promises
 
 
+def test_a_diffed_function_with_a_broken_promise_is_not_reported_as_unchecked(
+        synthetic_project, shim_cmd):
+    """An unkept promise is one fact; whether anything checks the function is
+    another. `add` diffs clean live here while its declared const is missing
+    from the port — reporting it under "the port asserts nothing against
+    these" once flagged 16 functions that diffed 2939/2939, burying the ones
+    that really had nothing. The promise stays reported (a live diff is this
+    run's evidence, not the port's), but in its own list."""
+    cfg = _with_port(synthetic_project, "pub const SOMETHING_ELSE: u8 = 0;\n")
+    report = verified.measure(cfg, n=20, seed=1, shim_cmd=shim_cmd)
+    add = next(f for f in report.fns if f.name == "add")
+    assert add.tier == "diffed"
+    assert ("add", "ADD_VECTORS") in report.promises      # still a fact
+    text = report.render()
+    before, marker, live = text.partition("diffed clean live")
+    assert marker, "the live-diffed promise section is missing entirely"
+    assert "ADD_VECTORS" in live
+    assert "ADD_VECTORS" not in before      # not also listed as unchecked
+
+
 def test_functions_that_never_named_a_const_promise_nothing(synthetic_project):
     """`rust_const` defaults to VECTORS for every function. Treating the
     default as a promise would invent one for the three functions here that
