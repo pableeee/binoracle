@@ -273,6 +273,35 @@ class Runner:
         return self.gen.cases(random.Random(seed), n)
 
 
+def _check_in_cols(fn, in_cols: list[str], case: dict, i: int) -> None:
+    """Every `in` column must be a key of the case that row recorded.
+
+    `in` lists the *generator's case keys* (docs/config-reference.md,
+    `[fn.*]`), so a name no case carries is one of two mistakes: a typo, or a
+    value the generator's `setup()` pins once and the config then lists as if
+    it were swept. Neither is a column — a setup-only value reaches the port
+    through the fixture's own `setup` block, which exists so the consumer does
+    not re-derive it.
+
+    Unchecked, it survives the whole sweep and surfaces from the emitter as a
+    bare `KeyError: 'ad_page.ids'`, one command and several layers from the
+    config line that caused it — the failure mode config-reference.md's stray-
+    key refusal describes, reached by a different road. A dotted name is
+    perfectly legal here when the generator yields it (`relist_saved_car_ads`
+    does); what is checked is membership, never spelling.
+    """
+    missing = [c for c in in_cols if c not in case]
+    if not missing:
+        return
+    keys = ", ".join(sorted(case)) or "none"
+    raise ValueError(
+        f"[fn.{fn.name}] in = {', '.join(repr(m) for m in missing)}: "
+        f"case {i} carries no such key, so the fixture would have a column "
+        f"with no values in it. `in` names the generator's case keys; this "
+        f"case has: {keys}. A value pinned by `setup()` is not a column — it "
+        f"travels in the fixture's `setup` block.")
+
+
 def run(cfg: Config, fn_name: str, n: int, seed: int,
        trace_calls: int | None = None) -> Fixture:
     """`trace_calls`, if given, is a ring-buffer depth: on a fault, the error
@@ -285,8 +314,17 @@ def run(cfg: Config, fn_name: str, n: int, seed: int,
     fn, setup_data = runner.fn, runner.setup_data
 
     rows: list[tuple[dict, dict]] = []
+    in_cols: list[str] = list(fn.in_cols)
     for case in runner.cases(n, seed):
-        rows.append((case, runner.eval(case)))
+        row = (case, runner.eval(case))
+        # Row 0 defines the columns when `in` is undeclared, exactly as the
+        # meta below resolves them; later rows are checked against it, because
+        # a generator whose `cases()` yields a key only sometimes produces a
+        # fixture the emitter cannot render and nothing else would catch.
+        if not in_cols:
+            in_cols = list(row[0])
+        _check_in_cols(fn, in_cols, row[0], len(rows))
+        rows.append(row)
 
     # What the machine answered on the function's behalf. Recorded in the
     # fixture, because a sweep in which DOS was asked 480 questions is a
@@ -305,7 +343,7 @@ def run(cfg: Config, fn_name: str, n: int, seed: int,
         "image_sha256": image_sha256(cfg.target.image),
         "seed": seed,
         "n": len(rows),
-        "in": fn.in_cols or (list(rows[0][0]) if rows else []),
+        "in": in_cols,
         "out": fn.out,
         "setup": setup_data,
     }

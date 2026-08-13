@@ -231,7 +231,7 @@ silently resolving to nothing.
 | `addr` | yes | — | Segmented: `"gseg:off"`, hex, Ghidra convention (`"1001:cb98"` ↔ `FUN_1001_cb98`). Flat: one linear value, `"0xd24b5"`. |
 | `call` | no | `"near-cdecl"`, or `"cdecl32"` when flat | `"near-cdecl"`, `"far-cdecl"`, `"cdecl32"` (arguments on the stack), `"watcall32"` (Watcom register calling: EAX, EDX, EBX, ECX, then the stack). Resolved **per function**, so one config may mix families. |
 | `generator` | for run/emit | — | Path to the generator module (docs/generators.md). |
-| `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). |
+| `in` | no | generator's keys | Fixture input-column order. List the *generator's* case keys, including passthrough columns that are never poked directly (`"table"`, `"ticks"`). A name no case carries is refused by the sweep, naming the column and the case — see below. |
 | `out` | yes | — | State names read back after each call, in fixture column order. The reserved name `ax` records the return value, and takes a view: `"ax:i16"` reads the accumulator signed, `"ax"` alone leaves it as the raw unsigned register. Only `ax` takes a type here — every other output is a declared variable and carries its own, and a second spelling could disagree with it. |
 | `args` | no | none | Call-argument names, in argument order; each call takes their values from the case by name. |
 | `ret` | no | `"int"` | How to decode the return value: `"int"` (the accumulator) or `"f32"`/`"f64"` (the x87 stack). |
@@ -260,6 +260,29 @@ rather than move it.
 > `watcall32`. Run `binoracle abi <fn>` to determine it from the binary
 > instead of asserting it, or sweep with `--check-abi` to have the
 > contradiction refuse the run. See gaps.md U3.
+
+### `in` names case keys, and only case keys
+
+Every name in `in` must be a key of the case dict the generator yields — for
+every case, not just the first. Dots are fine when the generator yields them
+(`yield {"ad_page.ids": …}`); what is checked is membership, never spelling.
+The sweep refuses a name no case carries, naming the column, the case index,
+and the keys that case does have:
+
+```
+[fn.garage_screen_entry] in = 'ad_page.ids': case 0 carries no such key, so
+the fixture would have a column with no values in it. …
+```
+
+The two mistakes it catches are a typo and a value the generator's `setup()`
+pins once, listed in `in` as if the sweep varied it. A pinned value is not a
+column: it reaches the port through the fixture's own `setup` block, which
+exists so the consumer reads those numbers rather than re-deriving them.
+
+Unchecked, either one survived the whole sweep and surfaced from a *later*
+command as `KeyError: 'ad_page.ids'` inside the emitter — the same
+several-layers-from-the-cause failure the stray-key refusal above exists to
+prevent.
 
 ### `poke` — the timer interrupt a sweep does not have
 
