@@ -28,13 +28,13 @@ input domain of a function in milliseconds, deterministically, headless.
 
 ## Status
 
-Early but real, and in production use on [sr2pc](../sr2pc) (a *Street Rod 2*
+Early but real, and in production use on sr2pc (a *Street Rod 2*
 reverse-engineering / native port):
 
 * binoracle reproduces, **byte-identically**, both fixtures that sr2pc's
   hand-written oracle harnesses generate from the original DOS executable —
   the powertrain controller (`FUN_1001_cb98`) and the traffic mover
-  (`FUN_1001_d4cc`). That parity is a permanent CI test
+  (`FUN_1001_d4cc`). That parity is a permanent regression test
   (`tests/test_golden_sr2pc.py`).
 * Via a shim, sr2pc's Rust port has been diffed live against the real machine
   code over **5000 fresh cases per function** — far beyond the 240 vectors
@@ -85,7 +85,7 @@ Two things about the test suite worth knowing before you trust a green run:
   their own hand-assembled x86 image in a temp dir and drive a mock port shim,
   so a contributor with no target binary still exercises the whole pipeline.
 * The **golden** tests (`tests/test_golden_sr2pc.py`) are the parity contract:
-  they need a local [sr2pc](../sr2pc) checkout with `build/SR_UNPACKED.EXE`,
+  they need a local sr2pc checkout with `build/SR_UNPACKED.EXE`,
   found via `$SR2PC_ROOT`, and *skip* without one. A skip is not a pass — if
   you touched the runner, an ABI, the state map or an emitter, run them for
   real. No game data is ever committed here ([invariant B3](CLAUDE.md)).
@@ -506,9 +506,9 @@ denominator, and that file is where those shortfalls are catalogued.
 
 ## Provenance
 
-Extracted from the validation machinery of [sr2pc](../sr2pc) (Street Rod 2 RE
+Extracted from the validation machinery of sr2pc (Street Rod 2 RE
 / native port), which built the same harness shape twice before this and got
-tired of it — and informed by [SkyRoads-Codex](../SkyRoads-Codex)'s
+tired of it — and informed by SkyRoads-Codex's
 dosbox-debugger oracle, whose job the trace backend will eventually absorb.
 The lessons those projects paid for (SS==DS, the sentinel return, the Ghidra
 segment rebase) are documented where the code enforces them.
